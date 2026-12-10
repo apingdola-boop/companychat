@@ -6332,11 +6332,11 @@
               ${candidates
                 .map(
                   (u) => `
-                <label class="invite-mem-label" data-invite-id="${u.id}">
+                <label class="invite-mem-label person-pick-row person-pick-row--check" data-invite-id="${u.id}">
                   <input type="checkbox" value="${u.id}" />
-                  <span class="check-list-txt">${escapeHtml(u.name)} · ${ROLES[u.role].label}${
-                    u.role === 'interviewer' && teamLabel(u.team) ? ' · ' + escapeHtml(teamLabel(u.team)) : ''
-                  }${publicLoginIdListSuffixEscaped(u)}</span>
+                  <span class="person-pick-name">${escapeHtml(u.name || '')}</span>
+                  <span class="person-pick-role">${escapeHtml(personRoleTeamLabel(u))}</span>
+                  <span class="person-pick-id">${escapeHtml(personLoginDisplay(u))}</span>
                 </label>
               `
                 )
