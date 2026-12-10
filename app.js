@@ -2496,14 +2496,93 @@
     saveState();
   }
 
+  const ANNOUNCE_FEED_ROOM_ID = 'announce-feed-main';
+
+  /** 기기·배포마다 생긴 전체 공지 방 중복을 하나로 합침 */
+  function dedupeAnnounceFeedRooms() {
+    if (!Array.isArray(state.rooms)) state.rooms = [];
+    const feeds = state.rooms.filter((r) => r && r.isAnnounceFeed);
+    if (!feeds.length) return null;
+
+    let keeper =
+      feeds.find((r) => r.id === ANNOUNCE_FEED_ROOM_ID) ||
+      feeds
+        .slice()
+        .sort((a, b) => {
+          const na = Array.isArray(state.messages[a.id]) ? state.messages[a.id].length : 0;
+          const nb = Array.isArray(state.messages[b.id]) ? state.messages[b.id].length : 0;
+          if (nb !== na) return nb - na;
+          return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+        })[0];
+
+    const memberSet = new Set(Array.isArray(keeper.memberIds) ? keeper.memberIds : []);
+    const byMsgId = new Map();
+    const absorbMessages = (roomId) => {
+      const arr = state.messages[roomId];
+      if (!Array.isArray(arr)) return;
+      for (const m of arr) {
+        if (!m || !m.id) continue;
+        byMsgId.set(String(m.id), m);
+      }
+    };
+    absorbMessages(keeper.id);
+
+    const removeIds = [];
+    for (const r of feeds) {
+      if (!r || r.id === keeper.id) continue;
+      removeIds.push(r.id);
+      for (const mid of Array.isArray(r.memberIds) ? r.memberIds : []) {
+        if (mid) memberSet.add(mid);
+      }
+      absorbMessages(r.id);
+      delete state.messages[r.id];
+      if (state.pinnedChatsByUser && typeof state.pinnedChatsByUser === 'object') {
+        for (const uid of Object.keys(state.pinnedChatsByUser)) {
+          const set = state.pinnedChatsByUser[uid];
+          if (set && typeof set === 'object' && set[r.id]) {
+            delete set[r.id];
+            set[ANNOUNCE_FEED_ROOM_ID] = true;
+          }
+        }
+      }
+    }
+
+    const mergedMsgs = Array.from(byMsgId.values()).sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0));
+    const oldKeeperId = keeper.id;
+    keeper = {
+      ...keeper,
+      id: ANNOUNCE_FEED_ROOM_ID,
+      type: 'group',
+      name: '전체 공지',
+      isAnnounceFeed: true,
+      interviewerChatAllowed: false,
+      memberIds: Array.from(memberSet),
+      updatedAt: Math.max(Number(keeper.updatedAt) || 0, Date.now()),
+      lastPreview: keeper.lastPreview || '공지가 여기에 표시됩니다',
+    };
+    if (oldKeeperId !== ANNOUNCE_FEED_ROOM_ID) {
+      delete state.messages[oldKeeperId];
+      removeIds.push(oldKeeperId);
+    }
+    state.messages[ANNOUNCE_FEED_ROOM_ID] = mergedMsgs;
+
+    state.rooms = state.rooms.filter((r) => r && !(r.isAnnounceFeed && r.id !== ANNOUNCE_FEED_ROOM_ID) && !removeIds.includes(r.id));
+    const idx = state.rooms.findIndex((r) => r && r.id === ANNOUNCE_FEED_ROOM_ID);
+    if (idx >= 0) state.rooms[idx] = keeper;
+    else state.rooms.push(keeper);
+
+    if (view.roomId && removeIds.includes(view.roomId)) view.roomId = ANNOUNCE_FEED_ROOM_ID;
+    return keeper;
+  }
+
   function ensureAnnounceRoom() {
-    let room = state.rooms.find((r) => r.isAnnounceFeed);
+    let room = dedupeAnnounceFeedRooms();
     if (!room) {
       room = {
-        id: uid(),
+        id: ANNOUNCE_FEED_ROOM_ID,
         type: 'group',
         name: '전체 공지',
-        memberIds: [state.me.id],
+        memberIds: state.me ? [state.me.id] : [],
         updatedAt: Date.now(),
         lastPreview: '공지가 여기에 표시됩니다',
         isAnnounceFeed: true,
@@ -2513,6 +2592,9 @@
       };
       state.rooms.push(room);
       state.messages[room.id] = [];
+    }
+    if (state.me && Array.isArray(room.memberIds) && !room.memberIds.includes(state.me.id)) {
+      room.memberIds.push(state.me.id);
     }
     return room;
   }
