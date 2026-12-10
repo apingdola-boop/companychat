@@ -2,11 +2,12 @@
 /**
  * H-채팅 — 정적 파일 + Socket.IO + (선택) Supabase Postgres 에 JSON 스냅샷 저장
  *
- * ■ Supabase 사용 시 Render 디스크 없이도 재배포 후 데이터 유지
- *   환경변수: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY (대시보드 → Project Settings → API)
+ * ■ 계정·대화 영구 보관(필수 권장): Supabase
+ *   환경변수: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY (Project Settings → API)
  *   SQL: supabase/migrations/001_company_chat_app_state.sql 실행
+ *   Render 무료 플랜은 디스크가 재배포마다 지워지므로, Supabase 없이는 admin 추가 계정이 사라집니다.
  *
- * ■ Supabase 미설정 시: DATA_DIR/shared-state.json (로컬·Render 디스크)
+ * ■ Supabase 미설정 시: DATA_DIR/shared-state.json (로컬 개발용. Render free 에서는 비영구)
  *
  * ■ 기본 계정 대량 등록: data/seed-accounts.json (npm run build:seed 로 chat2.xlsx 에서 생성)
  *   계정이 비어 있을 때 이 파일이 있으면 데모 5명 대신 시드 목록을 씁니다. (/data/seed-accounts.json 은 외부에 노출되지 않음)
@@ -513,6 +514,32 @@ function cloneJsonObject(o) {
   }
 }
 
+/** 계정은 배포·빈 동기화로 줄어들지 않게 id/loginId 기준 합집합 */
+function mergeAccountsLists(baseList, incomingList) {
+  const byId = new Map();
+  const byLogin = new Map();
+  const upsert = (raw) => {
+    if (!raw || typeof raw !== 'object') return;
+    if (!raw.id || !raw.loginId || !raw.passHash || !raw.name || !raw.role) return;
+    const id = String(raw.id);
+    const login = String(raw.loginId).trim().toLowerCase();
+    if (!login) return;
+    const prevByLogin = byLogin.get(login);
+    const prevById = byId.get(id);
+    const prev = prevById || prevByLogin || null;
+    if (prev) {
+      byId.delete(String(prev.id));
+      byLogin.delete(String(prev.loginId).trim().toLowerCase());
+    }
+    const merged = prev ? Object.assign({}, prev, raw) : raw;
+    byId.set(String(merged.id), merged);
+    byLogin.set(String(merged.loginId).trim().toLowerCase(), merged);
+  };
+  for (const a of Array.isArray(baseList) ? baseList : []) upsert(a);
+  for (const a of Array.isArray(incomingList) ? incomingList : []) upsert(a);
+  return Array.from(byId.values()).sort((a, b) => String(a.loginId).localeCompare(String(b.loginId)));
+}
+
 function mergeSharedUpdate(payload) {
   if (!payload || typeof payload !== 'object') return;
   const incomingResetAt =
@@ -555,7 +582,9 @@ function mergeSharedUpdate(payload) {
 
   shared = {
     ...shared,
-    accounts: Array.isArray(payload.accounts) && payload.accounts.length ? payload.accounts : shared.accounts,
+    accounts: Array.isArray(payload.accounts) && payload.accounts.length
+      ? mergeAccountsLists(shared.accounts, payload.accounts)
+      : shared.accounts,
     projects: Array.isArray(payload.projects)
       ? payload.projects.length || !(shared.projects && shared.projects.length)
         ? payload.projects
@@ -695,6 +724,13 @@ async function initFromSupabase() {
     } else {
       shared = { ...emptyShared(), accounts: seedDemoAccounts() };
     }
+    ensureProjectsSeededIfEmpty();
+    try {
+      await saveSharedToSupabase();
+      console.log('[H-채팅] Supabase 초기 상태(계정 시드)를 저장했습니다. accounts=' + shared.accounts.length);
+    } catch (e) {
+      console.error('[H-채팅] Supabase 초기 저장 실패:', e.message);
+    }
     return;
   }
 
@@ -702,6 +738,15 @@ async function initFromSupabase() {
   if (!Array.isArray(shared.accounts)) shared.accounts = [];
   if (!Array.isArray(shared.projects)) shared.projects = [];
   ensureAccountsNonEmpty();
+  // 시드에만 있는 계정은 보강하되, 운영 중 추가된 계정은 절대 지우지 않음
+  const seedExtra = loadSeedAccountsFile();
+  if (seedExtra && seedExtra.length) {
+    const before = shared.accounts.length;
+    shared.accounts = mergeAccountsLists(shared.accounts, seedExtra);
+    if (shared.accounts.length !== before) {
+      console.log('[H-채팅] 시드 계정 병합: ' + before + ' → ' + shared.accounts.length);
+    }
+  }
   ensureProjectsSeededIfEmpty();
   migrateTrafficExpenseSchemaIfNeeded(shared);
   migrateTrafficMonthlyShapeOnRootServer(shared.trafficExpenseSubmittedByIvId, 'flat');
@@ -768,6 +813,11 @@ app.get('/api/health', (_req, res) => {
     ok: true,
     clients: io.engine.clientsCount,
     storage: useSupabase() ? 'supabase' : 'file',
+    durable: useSupabase(),
+    accountCount: Array.isArray(shared.accounts) ? shared.accounts.length : 0,
+    hint: useSupabase()
+      ? null
+      : 'Render 무료 디스크는 재배포 시 초기화됩니다. SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY 를 설정하세요.',
   });
 });
 

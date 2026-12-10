@@ -871,6 +871,29 @@
     return 'u' + Math.random().toString(36).slice(2, 11) + Date.now().toString(36);
   }
 
+  function mergeAccountsListsClient(baseList, incomingList) {
+    const byId = new Map();
+    const byLogin = new Map();
+    const upsert = (raw) => {
+      if (!raw || typeof raw !== 'object') return;
+      if (!raw.id || !raw.loginId || !raw.passHash || !raw.name || !raw.role) return;
+      const id = String(raw.id);
+      const login = String(raw.loginId).trim().toLowerCase();
+      if (!login) return;
+      const prev = byId.get(id) || byLogin.get(login) || null;
+      if (prev) {
+        byId.delete(String(prev.id));
+        byLogin.delete(String(prev.loginId).trim().toLowerCase());
+      }
+      const merged = prev ? { ...prev, ...raw } : raw;
+      byId.set(String(merged.id), merged);
+      byLogin.set(String(merged.loginId).trim().toLowerCase(), merged);
+    };
+    for (const a of Array.isArray(baseList) ? baseList : []) upsert(a);
+    for (const a of Array.isArray(incomingList) ? incomingList : []) upsert(a);
+    return Array.from(byId.values());
+  }
+
   function mergeMessageMapsClient(baseMsgs, incomingMsgs) {
     const base = baseMsgs && typeof baseMsgs === 'object' ? baseMsgs : {};
     if (!incomingMsgs || typeof incomingMsgs !== 'object') return base;
@@ -1385,8 +1408,9 @@
         : 0;
     state.trafficExpenseResetAt = Math.max(curResetAt, incomingResetAt);
     const prevMsgCount = countMessagesInMap(state.messages);
-    if (Array.isArray(payload.accounts) && payload.accounts.length) state.accounts = payload.accounts;
-    else if (Array.isArray(payload.accounts) && !state.accounts.length) state.accounts = payload.accounts;
+    if (Array.isArray(payload.accounts) && payload.accounts.length) {
+      state.accounts = mergeAccountsListsClient(state.accounts, payload.accounts);
+    }
     if (Array.isArray(payload.projects)) {
       state.projects = payload.projects.length || !Array.isArray(state.projects) ? payload.projects : state.projects;
     }
@@ -3867,9 +3891,11 @@
           <button type="button" class="btn btn-primary" id="btn-add-account">＋ 계정 추가</button>
           <button type="button" class="btn btn-secondary" id="btn-xlsx-template">양식(엑셀) 받기</button>
           <label class="btn btn-secondary btn-file">엑셀 업로드<input type="file" id="input-xlsx-import" accept=".xlsx,.xls,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" /></label>
+          <button type="button" class="btn btn-secondary" id="btn-export-seed-accounts" title="배포 시드용 JSON 다운로드">시드 JSON 받기</button>
         </div>
         <p class="caption"><strong>엑셀 형식</strong> — 1행: <code>아이디 | 비밀번호 | 이름 | 역할 | 팀</code> · <strong>팀</strong>은 면접원일 때만 필수(부산팀·대구팀·대전팀·광주팀·정량조사부 1팀·정량조사부 2팀 또는 부산/대구/quant1 등). 연구원·슈퍼바이저는 팀 칸 비워도 됩니다.</p>
-        <p class="caption">이 탭은 <strong>연구원·슈퍼바이저만</strong> 사용할 수 있습니다. 비밀번호는 이 기기에만 해시로 저장됩니다.</p>
+        <p class="caption">이 탭은 <strong>연구원·슈퍼바이저만</strong> 사용할 수 있습니다. 계정은 서버(Supabase)에 저장되어야 재배포 후에도 유지됩니다.</p>
+        <p class="caption" style="color:var(--danger)">Render 무료 배포만 쓰면 재배포 때 계정이 초기화됩니다. Render Environment에 <code>SUPABASE_URL</code> / <code>SUPABASE_SERVICE_ROLE_KEY</code> 를 넣으세요. 임시 대비로 「시드 JSON 받기」→ 저장한 파일을 저장소의 <code>data/seed-accounts.json</code> 에 덮어쓰고 커밋해도 됩니다.</p>
       </div>
       ${cards || '<p class="hint" style="padding:1.5rem">등록된 계정이 없습니다.</p>'}
     `;
@@ -5132,6 +5158,30 @@
       showToast('계정을 추가했습니다.');
       render();
     });
+  }
+
+  function downloadSeedAccountsJson() {
+    const accounts = (state.accounts || []).map((a) => {
+      const row = {
+        id: a.id,
+        loginId: a.loginId,
+        passHash: a.passHash,
+        name: a.name,
+        role: a.role,
+      };
+      if (a.team) row.team = a.team;
+      return row;
+    });
+    const blob = new Blob([JSON.stringify({ accounts }, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'seed-accounts.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast('시드 JSON을 받았습니다. data/seed-accounts.json 에 덮어쓴 뒤 커밋하면 배포 시 계정이 유지됩니다.');
   }
 
   function downloadAccountTemplate() {

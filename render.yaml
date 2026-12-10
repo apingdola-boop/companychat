@@ -1,15 +1,14 @@
 # Render Blueprint — https://render.com/docs/blueprint-spec
 #
-# ■ 지금처럼 Render 만 쓰고 테스트·실험 위주일 때
-#   - 이 설정(plan: free) 그대로 두면 됩니다.
-#   - Render 대시보드 Environment 에서 SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY 가
-#     있다면 삭제하세요. 없으면 서버가 자동으로 data/shared-state.json(비영구 디스크)에 저장합니다.
-#   - 무료 인스턴스는 재배포·슬립 후에 데이터가 초기화될 수 있습니다(실험용으로 흔히 감수).
+# 계정·대화가 재배포 후에도 유지되려면 Supabase 연동이 필요합니다.
+# Render 대시보드 → Environment:
+#   SUPABASE_URL=https://xxxx.supabase.co
+#   SUPABASE_SERVICE_ROLE_KEY=eyJ...   (service_role, anon 키 아님)
+# SQL: supabase/migrations/001_company_chat_app_state.sql 을 Supabase SQL Editor에서 실행
 #
-# ■ 나중에 데이터를 길게 남기고 싶으면(택1)
-#   (A) 유료 Starter + Disks → 마운트 예: /var/companychat-data + env DATA_DIR 동일 경로
-#   (B) Supabase 연동 → SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY + supabase/migrations SQL
-#
+# Supabase 없이 free 플랜만 쓰면 재배포·슬립 후 shared-state 가 초기화되어
+# admin 으로 추가한 계정이 사라집니다.
+
 services:
   - type: web
     name: companychat
@@ -20,3 +19,8 @@ services:
     buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /api/health
+    envVars:
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
