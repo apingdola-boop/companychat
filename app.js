@@ -5492,6 +5492,9 @@
               <legend style="font-size:0.8rem;color:var(--muted);margin-bottom:0.35rem;padding:0">멤버 선택</legend>
               <input type="search" id="newchat-search-group" placeholder="이름·아이디로 멤버 검색" autocomplete="off" style="margin-bottom:0.45rem" />
               <div class="newchat-member-scroll">
+              <div class="person-pick-head person-pick-head--inset" aria-hidden="true">
+                <span></span><span>이름</span><span>역할 · 팀</span><span>아이디</span>
+              </div>
               <div class="check-list" id="grp-members">
                 ${groupNewChatMembersChecklistHtml(others)}
               </div>
