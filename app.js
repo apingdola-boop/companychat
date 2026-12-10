@@ -884,7 +884,23 @@
         if (m && typeof m === 'object' && m.id) byId.set(String(m.id), m);
       }
       for (const m of incoming) {
-        if (m && typeof m === 'object' && m.id) byId.set(String(m.id), m);
+        if (!(m && typeof m === 'object' && m.id)) continue;
+        const id = String(m.id);
+        const prev = byId.get(id);
+        if (!prev) {
+          byId.set(id, m);
+          continue;
+        }
+        // 삭제된 쪽·더 최근 deletedAt/ts 를 우선해 삭제가 되살아나지 않게 함
+        const prevDel = !!(prev.deleted || prev.deletedAt);
+        const nextDel = !!(m.deleted || m.deletedAt);
+        if (nextDel && !prevDel) byId.set(id, m);
+        else if (prevDel && !nextDel) byId.set(id, prev);
+        else {
+          const pt = Math.max(Number(prev.deletedAt) || 0, Number(prev.ts) || 0);
+          const nt = Math.max(Number(m.deletedAt) || 0, Number(m.ts) || 0);
+          byId.set(id, nt >= pt ? { ...prev, ...m } : { ...m, ...prev });
+        }
       }
       out[roomId] = Array.from(byId.values()).sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0));
     }
@@ -5725,6 +5741,134 @@
   }
 
   /** 채팅 말풍선 HTML — shared:state 시 목록만 갈아끼울 때도 동일 규칙 사용 */
+  function canDeleteChatMessage(msg) {
+    if (!state.me || !msg || msg.deleted) return false;
+    if (msg.isAbsenceAutoReply) return false;
+    if (msg.senderId === state.me.id) return true;
+    return canPostRoomModeration();
+  }
+
+  function softDeleteChatMessage(roomId, msgId) {
+    const msgs = state.messages[roomId];
+    if (!Array.isArray(msgs)) return false;
+    const msg = msgs.find((m) => m && String(m.id) === String(msgId));
+    if (!msg || !canDeleteChatMessage(msg)) return false;
+    msg.deleted = true;
+    msg.deletedAt = Date.now();
+    msg.deletedBy = state.me.id;
+    msg.text = '';
+    msg.image = null;
+    msg.video = null;
+    msg.isRoomNotice = false;
+    msg.isAnnouncement = false;
+    const room = state.rooms.find((r) => r.id === roomId);
+    if (room) {
+      room.updatedAt = Date.now();
+      const last = [...msgs].reverse().find((m) => m && !m.deleted);
+      room.lastPreview = last
+        ? last.text
+          ? String(last.text).slice(0, 80)
+          : last.image
+            ? '(사진)'
+            : last.video
+              ? '(동영상)'
+              : '(메시지)'
+        : '(삭제된 대화)';
+    }
+    saveState();
+    return true;
+  }
+
+  function setRoomNoticeFromMessage(roomId, msgId) {
+    if (!canPostRoomModeration()) return false;
+    const room = state.rooms.find((r) => r.id === roomId);
+    if (!room || room.type !== 'group') {
+      showToast('방 공지는 단체 채팅방에서만 올릴 수 있습니다.');
+      return false;
+    }
+    const msgs = state.messages[roomId] || [];
+    const msg = msgs.find((m) => m && String(m.id) === String(msgId));
+    if (!msg || msg.deleted || msg.isAbsenceAutoReply) return false;
+    const raw = String(msg.text || '').trim();
+    if (!raw && !msg.image && !msg.video) {
+      showToast('공지로 올릴 텍스트가 없습니다.');
+      return false;
+    }
+    normalizeRoomModeration(room);
+    const lines = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    let title = lines[0] || (msg.image ? '사진 공지' : msg.video ? '동영상 공지' : '공지');
+    if (title.length > 40) title = title.slice(0, 40) + '…';
+    const body = lines.length > 1 ? lines.slice(1).join('\n') : raw === title ? '' : raw;
+    const prevT = (room.roomNoticeTitle || '').trim();
+    const prevB = (room.roomNoticeBody || '').trim();
+    room.roomNoticeTitle = title;
+    room.roomNoticeBody = body;
+    room.updatedAt = Date.now();
+    if (title !== prevT || body !== prevB) {
+      if (!state.messages[room.id]) state.messages[room.id] = [];
+      state.messages[room.id].push({
+        id: uid(),
+        senderId: state.me.id,
+        text: '【방 공지】' + title + (body ? '\n' + body : ''),
+        image: null,
+        video: null,
+        ts: Date.now(),
+        isRoomNotice: true,
+      });
+      room.lastPreview = '공지: ' + title;
+    }
+    saveState();
+    return true;
+  }
+
+  function openMessageActionSheet(roomId, msgId) {
+    const msgs = state.messages[roomId] || [];
+    const msg = msgs.find((m) => m && String(m.id) === String(msgId));
+    if (!msg || msg.deleted) return;
+    const room = state.rooms.find((r) => r.id === roomId);
+    const canNotice = !!(room && room.type === 'group' && canPostRoomModeration() && !msg.isAbsenceAutoReply);
+    const canDel = canDeleteChatMessage(msg);
+    if (!canNotice && !canDel) return;
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay centered';
+    overlay.innerHTML = `
+      <div class="modal centered-box msg-action-sheet" style="max-width:320px">
+        <div class="modal-head">메시지</div>
+        <div class="modal-body" style="display:flex;flex-direction:column;gap:0.5rem">
+          ${canNotice ? '<button type="button" class="btn btn-primary" id="msg-act-notice">방 공지로 올리기</button>' : ''}
+          ${canDel ? '<button type="button" class="btn btn-secondary" id="msg-act-delete" style="color:var(--danger);border-color:rgba(255,82,82,0.35)">삭제</button>' : ''}
+          <button type="button" class="btn btn-secondary" id="msg-act-cancel">닫기</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    const close = () => {
+      overlay.remove();
+      view.modal = null;
+    };
+    view.modal = 'msg-actions';
+    overlay.querySelector('#msg-act-cancel')?.addEventListener('click', close);
+    overlay.querySelector('#msg-act-notice')?.addEventListener('click', () => {
+      if (!confirm('이 메시지를 방 공지로 올릴까요?')) return;
+      if (setRoomNoticeFromMessage(roomId, msgId)) {
+        close();
+        showToast('방 공지로 올렸습니다.');
+        render();
+      }
+    });
+    overlay.querySelector('#msg-act-delete')?.addEventListener('click', () => {
+      if (!confirm('이 메시지를 삭제할까요?')) return;
+      if (softDeleteChatMessage(roomId, msgId)) {
+        close();
+        showToast('메시지를 삭제했습니다.');
+        render();
+      }
+    });
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) close();
+    });
+  }
+
   function chatBubbleRowsHtml(roomId) {
     const msgs = state.messages[roomId] || [];
     const room = state.rooms.find((r) => r.id === roomId);
@@ -5733,9 +5877,18 @@
       .map((m) => {
         if (m.isAbsenceAutoReply) {
           return `
-          <div class="bubble-row bubble-row--auto-absence">
+          <div class="bubble-row bubble-row--auto-absence" data-msg-id="${escapeHtml(String(m.id || ''))}">
             <div class="bubble bubble--auto-absence">${escapeHtml(m.text).replace(/\n/g, '<br/>')}</div>
             <div class="msg-time">${formatTime(m.ts)}</div>
+          </div>
+        `;
+        }
+        if (m.deleted) {
+          const isMeDel = m.senderId === state.me.id;
+          return `
+          <div class="bubble-row ${isMeDel ? 'me' : 'them'} bubble-row--deleted" data-msg-id="${escapeHtml(String(m.id || ''))}">
+            <div class="bubble bubble--deleted">삭제된 메시지입니다</div>
+            <div class="msg-time">${formatTime(m.deletedAt || m.ts)}</div>
           </div>
         `;
         }
@@ -5756,11 +5909,18 @@
             : '';
         const mediaHtml = imgHtml + videoHtml;
         const annClass = m.isAnnouncement || m.isRoomNotice ? ' announce' : '';
+        const canAct = canDeleteChatMessage(m) || (room && room.type === 'group' && canPostRoomModeration());
+        const actBtn = canAct
+          ? `<button type="button" class="msg-action-btn" data-msg-action="${escapeHtml(String(m.id || ''))}" title="메시지 메뉴" aria-label="메시지 메뉴">···</button>`
+          : '';
         return `
-          <div class="bubble-row ${isMe ? 'me' : 'them'}">
+          <div class="bubble-row ${isMe ? 'me' : 'them'}" data-msg-id="${escapeHtml(String(m.id || ''))}">
             ${!isMe ? `<div class="bubble-sender">${escapeHtml(name)}${senderTeam}</div>` : ''}
-            <div class="bubble${annClass}">${escapeHtml(m.text).replace(/\n/g, '<br/>')}${mediaHtml}</div>
-            <div class="msg-time">${formatTime(m.ts)}</div>
+            <div class="bubble${annClass}" title="${room && room.type === 'group' && canPostRoomModeration() ? '더블클릭하면 방 공지' : ''}">${escapeHtml(m.text).replace(/\n/g, '<br/>')}${mediaHtml}</div>
+            <div class="msg-meta-row">
+              <div class="msg-time">${formatTime(m.ts)}</div>
+              ${actBtn}
+            </div>
             ${isMe ? groupReadReceiptHtml(room, m) : ''}
           </div>
         `;
@@ -5805,19 +5965,19 @@
     const staffPresenceChat = staffPresenceControlHtml('chat');
     const dmStaffPresenceInTitle = dmOtherStaffPresenceDotHtml(room);
     const ivBlocked = interviewerChatSendBlocked(room);
-    const showMod = canPostRoomModeration();
+    const showMod = canPostRoomModeration() && room.type === 'group';
 
     const bubbles = chatBubbleRowsHtml(room.id);
 
     const annStrip =
-      state.me.role === 'supervisor' && !room.isAnnounceFeed
+      room.type === 'group' && state.me.role === 'supervisor' && !room.isAnnounceFeed
         ? `<div class="ann-bar"><span>이 방은 단체 채팅방입니다. 헤더의「공지」는 전체 공지용입니다.</span></div>`
-        : room.isAnnounceFeed
+        : room.type === 'group' && room.isAnnounceFeed
           ? `<div class="ann-bar"><span>전체 공지 피드 (슈퍼바이저가 보낸 공지가 쌓입니다)</span></div>`
           : '';
 
-    const nt = (room.roomNoticeTitle || '').trim();
-    const nb = (room.roomNoticeBody || '').trim();
+    const nt = room.type === 'group' ? (room.roomNoticeTitle || '').trim() : '';
+    const nb = room.type === 'group' ? (room.roomNoticeBody || '').trim() : '';
     const roomNoticeBanner =
       nt || nb
         ? `<div class="room-notice-banner">
@@ -5958,6 +6118,14 @@
     if (list) list.scrollTop = list.scrollHeight;
 
     list?.addEventListener('click', (ev) => {
+      const act = ev.target.closest('.msg-action-btn');
+      if (act) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const mid = act.getAttribute('data-msg-action');
+        if (mid) openMessageActionSheet(view.roomId, mid);
+        return;
+      }
       const rc = ev.target.closest('.msg-read-receipt');
       if (rc) {
         const mid = rc.getAttribute('data-read-receipt-msg-id');
@@ -5972,6 +6140,23 @@
       const room = state.rooms.find((r) => r.id === view.roomId);
       const roomBit = room ? roomDisplayTitlePlain(room) : '채팅';
       downloadImageDataUrlAsFile(src, `채팅-${roomBit}-${Date.now()}`);
+    });
+
+    list?.addEventListener('dblclick', (ev) => {
+      const bubble = ev.target.closest('.bubble');
+      if (!bubble || bubble.classList.contains('bubble--deleted') || bubble.classList.contains('bubble--auto-absence')) return;
+      if (ev.target.closest('img.chat-img, video.chat-video, .msg-action-btn, .msg-read-receipt')) return;
+      const row = bubble.closest('.bubble-row');
+      const mid = row && row.getAttribute('data-msg-id');
+      if (!mid) return;
+      const room = state.rooms.find((r) => r.id === view.roomId);
+      if (!room || room.type !== 'group' || !canPostRoomModeration()) return;
+      ev.preventDefault();
+      if (!confirm('이 메시지를 방 공지로 올릴까요?')) return;
+      if (setRoomNoticeFromMessage(view.roomId, mid)) {
+        showToast('방 공지로 올렸습니다.');
+        render();
+      }
     });
 
     document.getElementById('chat-back')?.addEventListener('click', () => {

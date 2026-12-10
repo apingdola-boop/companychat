@@ -1531,6 +1531,46 @@ h1 {
   font-weight: 600;
 }
 
+.msg-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.15rem;
+}
+
+.bubble-row.me .msg-meta-row {
+  flex-direction: row-reverse;
+}
+
+.msg-action-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1;
+  padding: 0.1rem 0.25rem;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.msg-action-btn:hover,
+.msg-action-btn:focus-visible {
+  opacity: 1;
+  color: var(--text);
+}
+
+.bubble.bubble--deleted {
+  background: var(--surface2);
+  color: var(--muted);
+  font-style: italic;
+  font-size: 0.82rem;
+  border: 1px dashed var(--border);
+}
+
+.bubble-row--deleted {
+  opacity: 0.85;
+}
+
 .read-status-list {
   margin: 0.25rem 0 0;
   padding-left: 1rem;

@@ -445,7 +445,22 @@ function mergeMessageMaps(serverMsgs, clientMsgs) {
       if (m && typeof m === 'object' && m.id) byId.set(m.id, m);
     }
     for (const m of incoming) {
-      if (m && typeof m === 'object' && m.id) byId.set(m.id, m);
+      if (!(m && typeof m === 'object' && m.id)) continue;
+      const id = m.id;
+      const prev = byId.get(id);
+      if (!prev) {
+        byId.set(id, m);
+        continue;
+      }
+      const prevDel = !!(prev.deleted || prev.deletedAt);
+      const nextDel = !!(m.deleted || m.deletedAt);
+      if (nextDel && !prevDel) byId.set(id, m);
+      else if (prevDel && !nextDel) byId.set(id, prev);
+      else {
+        const pt = Math.max(Number(prev.deletedAt) || 0, Number(prev.ts) || 0);
+        const nt = Math.max(Number(m.deletedAt) || 0, Number(m.ts) || 0);
+        byId.set(id, nt >= pt ? Object.assign({}, prev, m) : Object.assign({}, m, prev));
+      }
     }
     out[roomId] = Array.from(byId.values()).sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0));
   }
