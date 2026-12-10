@@ -4549,29 +4549,21 @@
     const rows = [...state.accounts].sort((a, b) => a.loginId.localeCompare(b.loginId));
     const cards = rows
       .map((a) => {
-        const roleLabel = ROLES[a.role].label;
-        const teamPart =
-          a.role === 'interviewer'
-            ? teamLabel(a.team)
-              ? ' · ' + escapeHtml(teamLabel(a.team))
-              : ' · 팀 미지정'
-            : '';
         const teamBtn =
           a.role === 'interviewer'
             ? `<button type="button" class="btn-team" data-account="${a.id}">팀</button>`
             : '';
         return `
           <div class="account-card" data-account="${a.id}">
-            <div class="row">
-              <div>
-                <div class="login-id">${escapeHtml(a.loginId)}</div>
-                <div class="meta">${escapeHtml(a.name)} · ${roleLabel}${teamPart}</div>
-              </div>
-              <div class="actions">
-                <button type="button" class="btn-pw" data-account="${a.id}">비밀번호</button>
-                ${teamBtn}
-                <button type="button" class="btn-del danger" data-account="${a.id}">삭제</button>
-              </div>
+            <div class="account-card-cols" aria-label="계정 정보">
+              <span class="account-col-id">${escapeHtml(a.loginId)}</span>
+              <span class="account-col-name">${escapeHtml(a.name || '')}</span>
+              <span class="account-col-team">${escapeHtml(personTeamOnlyLabel(a))}</span>
+            </div>
+            <div class="actions">
+              <button type="button" class="btn-pw" data-account="${a.id}">비밀번호</button>
+              ${teamBtn}
+              <button type="button" class="btn-del danger" data-account="${a.id}">삭제</button>
             </div>
           </div>
         `;
@@ -4589,7 +4581,14 @@
         <p class="caption">이 탭은 <strong>연구원·슈퍼바이저만</strong> 사용할 수 있습니다. 계정은 서버(Supabase)에 저장되어야 재배포 후에도 유지됩니다.</p>
         <p class="caption" style="color:var(--danger)">Render 무료 배포만 쓰면 재배포 때 계정이 초기화됩니다. Render Environment에 <code>SUPABASE_URL</code> / <code>SUPABASE_SERVICE_ROLE_KEY</code> 를 넣으세요. 임시 대비로 「시드 JSON 받기」→ 저장한 파일을 저장소의 <code>data/seed-accounts.json</code> 에 덮어쓰고 커밋해도 됩니다.</p>
       </div>
-      ${cards || '<p class="hint" style="padding:1.5rem">등록된 계정이 없습니다.</p>'}
+      <div class="account-list">
+        <div class="account-list-head" aria-hidden="true">
+          <span>아이디</span>
+          <span>이름</span>
+          <span>팀</span>
+        </div>
+        ${cards || '<p class="hint" style="padding:1.5rem;text-align:center">등록된 계정이 없습니다.</p>'}
+      </div>
     `;
   }
 
