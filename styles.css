@@ -1649,11 +1649,14 @@ h1 {
   border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--surface2);
+  color: var(--text);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  padding: 0;
+  font-size: 1.05rem;
 }
 
 .input-bar .attach input[type="file"] {
@@ -1662,6 +1665,64 @@ h1 {
   opacity: 0;
   cursor: pointer;
   font-size: 0;
+}
+
+.chat-audio {
+  display: block;
+  width: min(240px, 72vw);
+  margin-top: 0.4rem;
+}
+
+.chat-file-card {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: min(240px, 72vw);
+  margin-top: 0.4rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bubble-row.me .chat-file-card {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.chat-file-ext {
+  flex-shrink: 0;
+  min-width: 2.4rem;
+  padding: 0.35rem 0.4rem;
+  border-radius: 8px;
+  background: var(--accent-soft, rgba(61, 94, 254, 0.15));
+  color: var(--accent);
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.chat-file-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.chat-file-name {
+  font-size: 0.82rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-file-hint {
+  font-size: 0.68rem;
+  color: var(--muted);
 }
 
 .input-bar .send {

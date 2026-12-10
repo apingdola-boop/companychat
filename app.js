@@ -127,6 +127,113 @@
     return /\.(mp4|webm|mov|m4v|mkv|3gp|ogg)$/i.test(f.name || '');
   }
 
+  function fileLooksAudio(f) {
+    if (!f) return false;
+    const t = (f.type || '').toLowerCase();
+    if (t.startsWith('audio/')) return true;
+    return /\.(mp3|m4a|aac|wav|ogg|oga|webm|flac|amr|caf)$/i.test(f.name || '');
+  }
+
+  function fileLooksOfficeDoc(f) {
+    if (!f) return false;
+    const t = (f.type || '').toLowerCase();
+    const n = (f.name || '').toLowerCase();
+    if (
+      t.includes('sheet') ||
+      t.includes('excel') ||
+      t === 'application/vnd.ms-excel' ||
+      t === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+      t === 'text/csv' ||
+      t === 'application/haansofthwp' ||
+      t === 'application/x-hwp' ||
+      t === 'application/haansofthwpx' ||
+      t === 'application/vnd.hancom.hwp' ||
+      t === 'application/vnd.hancom.hwpx'
+    )
+      return true;
+    return /\.(xlsx?|xlsm|csv|hwp|hwpx)$/i.test(n);
+  }
+
+  function classifyChatAttachmentFile(f) {
+    if (!f) return null;
+    const isImg = fileLooksImage(f);
+    const isVid = fileLooksVideo(f);
+    const isAud = fileLooksAudio(f);
+    const isDoc = fileLooksOfficeDoc(f);
+    if (isVid && !isImg) return 'video';
+    if (isImg && !isVid) return 'image';
+    if (isVid && isImg) return (f.type || '').startsWith('video/') ? 'video' : 'image';
+    if (isAud && !isVid) return 'audio';
+    if (isDoc) return 'file';
+    return null;
+  }
+
+  function attachmentCaption(kind, fileName) {
+    if (kind === 'video') return '(동영상)';
+    if (kind === 'image') return '(사진)';
+    if (kind === 'audio') return '(음성)';
+    if (kind === 'file') return fileName ? '(파일) ' + fileName : '(파일)';
+    return '';
+  }
+
+  function attachmentPreviewLabel(kind, fileName) {
+    if (kind === 'video') return '🎬 동영상';
+    if (kind === 'image') return '📷 사진';
+    if (kind === 'audio') return '🎤 음성';
+    if (kind === 'file') return '📎 ' + (fileName || '파일');
+    return '';
+  }
+
+  function extFromFileName(name) {
+    const m = String(name || '').match(/\.([a-z0-9]+)$/i);
+    return m ? m[1].toLowerCase() : '';
+  }
+
+  function mimeFromDataUrl(dataUrl) {
+    const m = String(dataUrl || '').match(/^data:([^;,]+)/i);
+    return m ? m[1].toLowerCase() : '';
+  }
+
+  function downloadDataUrlAsFile(dataUrl, fileName) {
+    if (!dataUrl || !String(dataUrl).startsWith('data:')) {
+      showToast('저장할 파일이 없습니다.');
+      return;
+    }
+    const safe =
+      String(fileName || 'download')
+        .replace(/[\\/:*?"<>|]/g, '_')
+        .trim()
+        .slice(0, 120) || 'download';
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = safe;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  function chatFileCardHtml(m) {
+    if (!m || !m.file || !String(m.file).startsWith('data:')) return '';
+    const name = m.fileName || '첨부파일';
+    const ext = (extFromFileName(name) || mimeFromDataUrl(m.file).split('/').pop() || 'file').toUpperCase();
+    return `<button type="button" class="chat-file-card" data-chat-file-id="${escapeHtml(String(m.id || ''))}" title="탭하여 다운로드">
+      <span class="chat-file-ext">${escapeHtml(ext)}</span>
+      <span class="chat-file-meta">
+        <span class="chat-file-name">${escapeHtml(name)}</span>
+        <span class="chat-file-hint">다운로드</span>
+      </span>
+    </button>`;
+  }
+
+  function chatAudioHtml(m) {
+    if (!m || !m.audio || !String(m.audio).startsWith('data:audio/')) {
+      // webm 녹음이 video MIME 으로 잡히는 경우도 있어 audio/ 또는 확장 허용
+      if (!m || !m.audio || !String(m.audio).startsWith('data:')) return '';
+    }
+    const src = escapeDataUrlForAttr(m.audio);
+    return `<audio class="chat-audio" controls preload="metadata" src="${src}"></audio>`;
+  }
+
   function escapeDataUrlForAttr(url) {
     return String(url)
       .replace(/&/g, '&amp;')
@@ -5809,6 +5916,10 @@
     msg.text = '';
     msg.image = null;
     msg.video = null;
+    msg.audio = null;
+    msg.file = null;
+    msg.fileName = null;
+    msg.fileMime = null;
     msg.isRoomNotice = false;
     msg.isAnnouncement = false;
     const room = state.rooms.find((r) => r.id === roomId);
@@ -5822,7 +5933,11 @@
             ? '(사진)'
             : last.video
               ? '(동영상)'
-              : '(메시지)'
+              : last.audio
+                ? '(음성)'
+                : last.file
+                  ? '(파일)'
+                  : '(메시지)'
         : '(삭제된 대화)';
     }
     saveState();
@@ -5957,7 +6072,9 @@
           m.video && String(m.video).startsWith('data:video/')
             ? `<video class="chat-video" controls playsinline preload="metadata" src="${escapeDataUrlForAttr(m.video)}"></video>`
             : '';
-        const mediaHtml = imgHtml + videoHtml;
+        const audioHtml = chatAudioHtml(m);
+        const fileHtml = chatFileCardHtml(m);
+        const mediaHtml = imgHtml + videoHtml + audioHtml + fileHtml;
         const annClass = m.isAnnouncement || m.isRoomNotice ? ' announce' : '';
         const canAct = canDeleteChatMessage(m) || (room && room.type === 'group' && canPostRoomModeration());
         const actBtn = canAct
@@ -6070,9 +6187,9 @@
         <div class="chat-composer-fixed" role="region" aria-label="메시지 입력">
         ${lockHint}
         <div class="${inputBarClass}">
-          <label class="attach" title="사진·동영상">
+          <label class="attach" title="사진·동영상·녹음파일·엑셀·한글">
             <span>📎</span>
-            <input type="file" id="file-media" accept="image/*,video/*" aria-label="사진·동영상 첨부"${ivBlocked ? ' disabled' : ''} />
+            <input type="file" id="file-media" accept="image/*,video/*,audio/*,.mp3,.m4a,.wav,.ogg,.webm,.aac,.flac,.xlsx,.xls,.xlsm,.csv,.hwp,.hwpx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/haansofthwp,application/x-hwp,application/vnd.hancom.hwp,application/vnd.hancom.hwpx" aria-label="파일 첨부"${ivBlocked ? ' disabled' : ''} />
           </label>
           ${msgField}
           <button type="button" class="send" id="btn-send"${ivBlocked ? ' disabled' : ''}>전송</button>
@@ -6174,6 +6291,16 @@
         ev.stopPropagation();
         const mid = act.getAttribute('data-msg-action');
         if (mid) openMessageActionSheet(view.roomId, mid);
+        return;
+      }
+      const fileCard = ev.target.closest('.chat-file-card');
+      if (fileCard) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const mid = fileCard.getAttribute('data-chat-file-id');
+        const msgs = state.messages[view.roomId] || [];
+        const msg = msgs.find((x) => x && String(x.id) === String(mid));
+        if (msg && msg.file) downloadDataUrlAsFile(msg.file, msg.fileName || '첨부파일');
         return;
       }
       const rc = ev.target.closest('.msg-read-receipt');
@@ -6303,6 +6430,7 @@
     });
 
     let pendingAttachment = null;
+
     const fileInput = document.getElementById('file-media');
     if (fileInput) {
       fileInput.addEventListener('change', () => {
@@ -6311,27 +6439,27 @@
         const f = fileInput.files && fileInput.files[0];
         fileInput.value = '';
         if (!f) return;
-        const isImg = fileLooksImage(f);
-        const isVid = fileLooksVideo(f);
-        if (!isImg && !isVid) {
-          showToast('사진 또는 동영상만 첨부할 수 있습니다.');
+        const kind = classifyChatAttachmentFile(f);
+        if (!kind) {
+          showToast('사진·동영상·녹음파일·엑셀·한글 파일만 첨부할 수 있습니다.');
           return;
         }
-        let kind = null;
-        if (isVid && isImg) kind = (f.type || '').startsWith('video/') ? 'video' : 'image';
-        else if (isVid) kind = 'video';
-        else kind = 'image';
 
-        if (kind === 'video') {
+        if (kind === 'video' || kind === 'audio' || kind === 'file') {
           if (f.size > MAX_CHAT_MEDIA_BYTES) {
-            showToast('동영상 용량이 너무 큽니다(약 36MB 이하). 더 짧게 녹화하거나 편집해 주세요.');
+            showToast('파일 용량이 너무 큽니다(약 36MB 이하).');
             return;
           }
           const reader = new FileReader();
           reader.onerror = () => showToast('파일을 읽지 못했습니다. 다시 시도해 주세요.');
           reader.onload = () => {
-            pendingAttachment = { kind: 'video', dataUrl: reader.result };
-            showToast('동영상이 첨부되었습니다. 전송을 누르세요.');
+            pendingAttachment = {
+              kind,
+              dataUrl: reader.result,
+              fileName: f.name || attachmentCaption(kind),
+              fileMime: f.type || mimeFromDataUrl(reader.result) || '',
+            };
+            showToast(attachmentPreviewLabel(kind, f.name) + ' 첨부됨. 전송을 누르세요.');
           };
           reader.readAsDataURL(f);
           return;
@@ -6344,7 +6472,7 @@
 
         compressImageFileToDataUrl(f).then((dataUrl) => {
           if (dataUrl) {
-            pendingAttachment = { kind: 'image', dataUrl };
+            pendingAttachment = { kind: 'image', dataUrl, fileName: f.name || 'photo.jpg', fileMime: 'image/jpeg' };
             showToast('사진이 첨부되었습니다. 전송을 누르세요.');
             return;
           }
@@ -6357,7 +6485,12 @@
           const reader = new FileReader();
           reader.onerror = () => showToast('파일을 읽지 못했습니다. 다시 시도해 주세요.');
           reader.onload = () => {
-            pendingAttachment = { kind: 'image', dataUrl: reader.result };
+            pendingAttachment = {
+              kind: 'image',
+              dataUrl: reader.result,
+              fileName: f.name || 'photo',
+              fileMime: f.type || '',
+            };
             showToast('사진이 첨부되었습니다. 전송을 누르세요.');
           };
           reader.readAsDataURL(f);
@@ -6378,14 +6511,18 @@
         return;
       }
 
-      const cap =
-        pendingAttachment && pendingAttachment.kind === 'video' ? '(동영상)' : pendingAttachment ? '(사진)' : '';
+      const att = pendingAttachment;
+      const cap = att ? attachmentCaption(att.kind, att.fileName) : '';
       const msg = {
         id: uid(),
         senderId: state.me.id,
         text: text || cap,
-        image: pendingAttachment && pendingAttachment.kind === 'image' ? pendingAttachment.dataUrl : null,
-        video: pendingAttachment && pendingAttachment.kind === 'video' ? pendingAttachment.dataUrl : null,
+        image: att && att.kind === 'image' ? att.dataUrl : null,
+        video: att && att.kind === 'video' ? att.dataUrl : null,
+        audio: att && att.kind === 'audio' ? att.dataUrl : null,
+        file: att && att.kind === 'file' ? att.dataUrl : null,
+        fileName: att && (att.kind === 'file' || att.kind === 'audio') ? att.fileName || null : null,
+        fileMime: att && (att.kind === 'file' || att.kind === 'audio') ? att.fileMime || null : null,
         ts: Date.now(),
         isAnnouncement: false,
       };
@@ -6398,17 +6535,15 @@
           text: AUTO_ABSENCE_REPLY_TEXT,
           image: null,
           video: null,
+          audio: null,
+          file: null,
           ts: Date.now(),
           isAnnouncement: false,
           isAbsenceAutoReply: true,
         });
       }
       room.updatedAt = Date.now();
-      room.lastPreview = pendingAttachment
-        ? pendingAttachment.kind === 'video'
-          ? '🎬 동영상'
-          : '📷 사진'
-        : text.slice(0, 40);
+      room.lastPreview = att ? attachmentPreviewLabel(att.kind, att.fileName).slice(0, 40) : text.slice(0, 40);
       saveState();
       try {
         if (realtimeSocket && !realtimeSocket.connected) {
