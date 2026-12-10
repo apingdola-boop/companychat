@@ -1412,6 +1412,7 @@ h1 {
 
 .bubble-row.them {
   align-self: flex-start;
+  align-items: flex-start;
 }
 
 .bubble-sender {
@@ -1432,6 +1433,9 @@ h1 {
   font-size: 0.9rem;
   line-height: 1.45;
   word-break: break-word;
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .bubble-row.me .bubble {
