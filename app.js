@@ -1954,19 +1954,51 @@
     return '';
   }
 
-  function zoomHttpsToAppDeepLink(httpsUrl) {
+  function parseZoomMeetingParts(httpsUrl) {
     try {
       const u = new URL(normalizePossibleUrl(httpsUrl));
       const path = u.pathname || '';
-      const conf = (path.match(/\/j\/(\d+)/) || path.match(/\/w\/(\d+)/) || [])[1];
-      if (!conf) return '';
+      const conf = (path.match(/\/j\/(\d+)/) || path.match(/\/w\/(\d+)/) || [])[1] || '';
       const pwd = u.searchParams.get('pwd') || '';
-      let deep = 'zoomus://zoom.us/join?confno=' + encodeURIComponent(conf);
-      if (pwd) deep += '&pwd=' + encodeURIComponent(pwd);
-      return deep;
+      return { conf, pwd, httpsUrl: u.toString() };
     } catch (_) {
-      return '';
+      return { conf: '', pwd: '', httpsUrl: '' };
     }
+  }
+
+  function zoomDesktopDeepLinks(httpsUrl) {
+    const { conf, pwd } = parseZoomMeetingParts(httpsUrl);
+    if (!conf) return [];
+    const q = 'confno=' + encodeURIComponent(conf) + (pwd ? '&pwd=' + encodeURIComponent(pwd) : '');
+    // PC Zoom Workplace/Meetings 는 zoommtg:// 가 가장 직접적. zoomus:// 는 모바일·일부 PC.
+    return [
+      'zoommtg://zoom.us/join?action=join&' + q,
+      'zoomus://zoom.us/join?' + q,
+    ];
+  }
+
+  function launchProtocolUrl(protocolUrl) {
+    if (!protocolUrl) return;
+    try {
+      const iframe = document.createElement('iframe');
+      iframe.style.cssText = 'position:absolute;width:0;height:0;border:0;visibility:hidden';
+      iframe.src = protocolUrl;
+      document.body.appendChild(iframe);
+      setTimeout(() => {
+        try {
+          iframe.remove();
+        } catch (_) {}
+      }, 1500);
+    } catch (_) {}
+    try {
+      const a = document.createElement('a');
+      a.href = protocolUrl;
+      a.rel = 'noopener';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch (_) {}
   }
 
   function openZoomMeeting(rawUrl) {
@@ -1975,18 +2007,23 @@
       showToast('올바른 Zoom 주소를 입력해 주세요.');
       return false;
     }
-    const httpsUrl = /^zoomus:\/\//i.test(url) ? url.replace(/^zoomus:\/\//i, 'https://') : url;
-    const deep = /^zoomus:\/\//i.test(url) ? url : zoomHttpsToAppDeepLink(httpsUrl);
-    try {
-      if (deep) {
-        const a = document.createElement('a');
-        a.href = deep;
-        a.rel = 'noopener';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      }
-    } catch (_) {}
+    let httpsUrl = url;
+    if (/^zoommtg:\/\//i.test(url) || /^zoomus:\/\//i.test(url)) {
+      launchProtocolUrl(url);
+      showToast('Zoom 앱으로 연결 중입니다. 브라우저가 물으면「열기」를 눌러 주세요.');
+      return true;
+    }
+    const parts = parseZoomMeetingParts(httpsUrl);
+    httpsUrl = parts.httpsUrl || httpsUrl;
+    const deepLinks = zoomDesktopDeepLinks(httpsUrl);
+    // PC: 웹 중간 페이지(앱에서 참가 버튼)를 건너뛰고 앱 프로토콜로 바로 실행
+    if (deepLinks.length && parts.conf) {
+      deepLinks.forEach((d, i) => {
+        setTimeout(() => launchProtocolUrl(d), i * 120);
+      });
+      showToast('Zoom 앱으로 바로 연결합니다. 브라우저가 물으면「Zoom Meetings 열기」+ 항상 허용을 눌러 주세요.');
+      return true;
+    }
     try {
       window.open(httpsUrl, '_blank', 'noopener,noreferrer');
     } catch (_) {
