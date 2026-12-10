@@ -2287,80 +2287,65 @@ h1 {
 }
 
 .account-list {
+  --account-cols: minmax(0, 0.85fr) minmax(0, 1.2fr) minmax(0, 1.2fr);
+  display: grid;
+  grid-template-columns: var(--account-cols);
   margin: 0.65rem 1rem 1rem;
   border: 1px solid var(--border);
   border-radius: 14px;
   overflow: hidden;
   background: var(--surface);
+  width: calc(100% - 2rem);
+  box-sizing: border-box;
 }
 
 .account-list-head,
-.account-card-cols {
-  display: grid !important;
-  grid-template-columns: 22% 39% 39%;
-  width: 100%;
-  box-sizing: border-box;
-  align-items: stretch;
-}
-
-.account-list-head {
-  background: var(--accent);
-  color: var(--text-on-accent, #fff);
-  font-size: 0.72rem;
-  font-weight: 700;
-}
-
-.account-list-head > span {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  padding: 0.5rem 0.35rem;
-  border-right: 1px solid rgba(255, 255, 255, 0.22);
-}
-
-.account-list-head > span:last-child {
-  border-right: none;
-}
-
 .account-card {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
-  background: var(--bg);
+  display: contents;
 }
 
-.account-card:last-child {
-  border-bottom: none;
+.account-list > .hint {
+  grid-column: 1 / -1;
 }
 
-.account-card-cols {
-  min-height: 2.55rem;
-}
-
-.account-col-id,
-.account-col-name,
-.account-col-team {
+.account-list-head > span,
+.account-cell {
   display: flex;
   align-items: center;
   justify-content: center;
   text-align: center;
   min-width: 0;
-  padding: 0.55rem 0.4rem;
+  box-sizing: border-box;
   border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.account-list-head > span:nth-child(3n),
+.account-cell:nth-child(3n) {
+  border-right: none;
+}
+
+.account-list-head > span {
+  background: var(--accent);
+  color: var(--text-on-accent, #fff);
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.55rem 0.35rem;
+  border-right-color: rgba(255, 255, 255, 0.28);
+  border-bottom-color: transparent;
+}
+
+.account-col-id,
+.account-col-name,
+.account-col-team {
+  min-height: 2.5rem;
+  padding: 0.5rem 0.35rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 0.8rem;
   line-height: 1.25;
-}
-
-.account-col-id:last-child,
-.account-col-name:last-child,
-.account-col-team:last-child {
-  border-right: none;
+  background: var(--bg);
 }
 
 .account-col-id {
@@ -2378,21 +2363,16 @@ h1 {
   font-size: 0.76rem;
 }
 
-.account-card .actions {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.35rem;
-  width: 100%;
-  box-sizing: border-box;
-  padding: 0.45rem 0.55rem 0.6rem;
-  border-top: 1px solid var(--border);
+.account-action {
+  padding: 0.4rem 0.35rem;
   background: var(--surface);
 }
 
-.account-card .actions button {
+.account-action button {
   width: 100%;
   min-width: 0;
-  padding: 0.4rem 0.35rem;
+  margin: 0;
+  padding: 0.4rem 0.25rem;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface2);
@@ -2401,13 +2381,19 @@ h1 {
   text-align: center;
 }
 
-.account-card .actions button.danger {
+.account-action button.danger {
   border-color: rgba(255, 82, 82, 0.4);
   color: var(--danger);
 }
 
-.account-card .actions:has(> :nth-child(2):last-child) {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.account-action-empty {
+  display: block;
+  width: 100%;
+  min-height: 1.85rem;
+}
+
+.account-card:last-child .account-action {
+  border-bottom: none;
 }
 
 .caption {

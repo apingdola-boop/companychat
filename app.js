@@ -4552,17 +4552,17 @@
         const teamBtn =
           a.role === 'interviewer'
             ? `<button type="button" class="btn-team" data-account="${a.id}">팀</button>`
-            : '';
+            : `<span class="account-action-empty" aria-hidden="true"></span>`;
         return `
           <div class="account-card" data-account="${a.id}">
-            <div class="account-card-cols" aria-label="계정 정보">
-              <span class="account-col-id">${escapeHtml(a.loginId)}</span>
-              <span class="account-col-name">${escapeHtml(a.name || '')}</span>
-              <span class="account-col-team">${escapeHtml(personTeamOnlyLabel(a))}</span>
-            </div>
-            <div class="actions">
+            <span class="account-cell account-col-id">${escapeHtml(a.loginId)}</span>
+            <span class="account-cell account-col-name">${escapeHtml(a.name || '')}</span>
+            <span class="account-cell account-col-team">${escapeHtml(personTeamOnlyLabel(a))}</span>
+            <div class="account-cell account-action">
               <button type="button" class="btn-pw" data-account="${a.id}">비밀번호</button>
-              ${teamBtn}
+            </div>
+            <div class="account-cell account-action">${teamBtn}</div>
+            <div class="account-cell account-action">
               <button type="button" class="btn-del danger" data-account="${a.id}">삭제</button>
             </div>
           </div>
