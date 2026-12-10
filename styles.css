@@ -1761,7 +1761,7 @@ h1 {
   display: flex;
   align-items: center;
   gap: 0.55rem;
-  width: min(240px, 72vw);
+  width: min(260px, 78vw);
   margin-top: 0.4rem;
   padding: 0.55rem 0.65rem;
   border-radius: 12px;
@@ -1769,12 +1769,175 @@ h1 {
   background: var(--surface2);
   color: inherit;
   text-align: left;
-  cursor: pointer;
 }
 
 .bubble-row.me .chat-file-card {
   background: rgba(255, 255, 255, 0.14);
   border-color: rgba(255, 255, 255, 0.22);
+}
+
+.chat-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.35rem;
+}
+
+.chat-file-action {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 0.22rem 0.45rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chat-file-action--primary {
+  border-color: rgba(61, 94, 254, 0.45);
+  background: rgba(61, 94, 254, 0.14);
+  color: var(--accent);
+}
+
+.bubble-row.me .chat-file-action {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.sheet-editor-overlay {
+  z-index: 600;
+  align-items: stretch;
+  padding: max(0.5rem, env(safe-area-inset-top)) 0.5rem max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.sheet-editor-modal {
+  width: min(960px, 100%);
+  max-width: 100%;
+  height: min(92vh, 900px);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+}
+
+.sheet-editor-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.sheet-editor-title {
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+.sheet-editor-sub {
+  margin-top: 0.2rem;
+  font-size: 0.72rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.sheet-editor-tabs {
+  display: flex;
+  gap: 0.35rem;
+  overflow-x: auto;
+  padding: 0.45rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface2);
+}
+
+.sheet-tab {
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 0.28rem 0.7rem;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.sheet-tab--on {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft, rgba(61, 94, 254, 0.12));
+  font-weight: 700;
+}
+
+.sheet-editor-body {
+  flex: 1;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.sheet-editor-scroll {
+  height: 100%;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.sheet-table {
+  border-collapse: collapse;
+  min-width: 100%;
+  font-size: 0.78rem;
+}
+
+.sheet-table th,
+.sheet-table td {
+  border: 1px solid var(--border);
+  min-width: 4.5rem;
+  max-width: 12rem;
+  padding: 0.28rem 0.4rem;
+  vertical-align: top;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.sheet-table th {
+  position: sticky;
+  background: var(--surface2);
+  color: var(--muted);
+  font-weight: 600;
+  text-align: center;
+  z-index: 1;
+}
+
+.sheet-table .sheet-row-head th {
+  top: 0;
+  z-index: 2;
+}
+
+.sheet-table tr td:first-child,
+.sheet-table tr th:first-child {
+  position: sticky;
+  left: 0;
+  background: var(--surface2);
+  min-width: 2.2rem;
+  max-width: 2.2rem;
+  z-index: 1;
+}
+
+.sheet-table td[contenteditable="true"] {
+  background: var(--surface);
+  color: var(--text);
+  outline: none;
+}
+
+.sheet-table td[contenteditable="true"]:focus {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.sheet-editor-actions {
+  border-top: 1px solid var(--border);
+  padding: 0.65rem 0.85rem calc(0.65rem + var(--safe-bottom));
 }
 
 .chat-file-ext {

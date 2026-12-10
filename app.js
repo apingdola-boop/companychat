@@ -212,17 +212,276 @@
     a.remove();
   }
 
+  function isSpreadsheetAttachment(m) {
+    if (!m || !m.file) return false;
+    const n = String(m.fileName || '').toLowerCase();
+    const mime = String(m.fileMime || mimeFromDataUrl(m.file) || '').toLowerCase();
+    if (/\.(xlsx?|xlsm|csv)$/i.test(n)) return true;
+    return (
+      mime.includes('sheet') ||
+      mime.includes('excel') ||
+      mime === 'text/csv' ||
+      mime.includes('spreadsheet')
+    );
+  }
+
+  function dataUrlToUint8Array(dataUrl) {
+    const s = String(dataUrl || '');
+    const i = s.indexOf('base64,');
+    const b64 = i >= 0 ? s.slice(i + 7) : '';
+    const bin = atob(b64);
+    const arr = new Uint8Array(bin.length);
+    for (let j = 0; j < bin.length; j++) arr[j] = bin.charCodeAt(j);
+    return arr;
+  }
+
   function chatFileCardHtml(m) {
     if (!m || !m.file || !String(m.file).startsWith('data:')) return '';
     const name = m.fileName || '첨부파일';
     const ext = (extFromFileName(name) || mimeFromDataUrl(m.file).split('/').pop() || 'file').toUpperCase();
-    return `<button type="button" class="chat-file-card" data-chat-file-id="${escapeHtml(String(m.id || ''))}" title="탭하여 다운로드">
+    const mid = escapeHtml(String(m.id || ''));
+    const sheet = isSpreadsheetAttachment(m);
+    const actions = sheet
+      ? `<div class="chat-file-actions">
+          <button type="button" class="chat-file-action chat-file-action--primary" data-chat-sheet-open="${mid}">스프레드시트</button>
+          <button type="button" class="chat-file-action" data-chat-file-dl="${mid}">다운로드</button>
+        </div>`
+      : `<div class="chat-file-actions">
+          <button type="button" class="chat-file-action chat-file-action--primary" data-chat-file-dl="${mid}">다운로드</button>
+        </div>`;
+    return `<div class="chat-file-card" data-chat-file-id="${mid}">
       <span class="chat-file-ext">${escapeHtml(ext)}</span>
       <span class="chat-file-meta">
         <span class="chat-file-name">${escapeHtml(name)}</span>
-        <span class="chat-file-hint">다운로드</span>
+        <span class="chat-file-hint">${sheet ? '편집 · 다운로드' : '다운로드'}</span>
+        ${actions}
       </span>
-    </button>`;
+    </div>`;
+  }
+
+  function openSpreadsheetEditor(roomId, msgId) {
+    if (typeof XLSX === 'undefined') {
+      showToast('엑셀 라이브러리를 불러오지 못했습니다. 새로고침 후 다시 시도해 주세요.');
+      return;
+    }
+    const room = state.rooms.find((r) => r.id === roomId);
+    const msgs = state.messages[roomId] || [];
+    const msg = msgs.find((m) => m && String(m.id) === String(msgId));
+    if (!room || !msg || !msg.file || !isSpreadsheetAttachment(msg)) {
+      showToast('스프레드시트로 열 수 있는 파일이 아닙니다.');
+      return;
+    }
+    let wb;
+    try {
+      wb = XLSX.read(dataUrlToUint8Array(msg.file), { type: 'array' });
+    } catch (e) {
+      showToast('엑셀 파일을 읽지 못했습니다.');
+      return;
+    }
+    const sheetNames = wb.SheetNames && wb.SheetNames.length ? wb.SheetNames.slice() : ['Sheet1'];
+    let activeName = sheetNames[0];
+    const MAX_R = 120;
+    const MAX_C = 30;
+    const MIN_R = 20;
+    const MIN_C = 10;
+
+    const matrixFromSheet = (name) => {
+      const sheet = wb.Sheets[name] || {};
+      const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: false });
+      const rows = Math.min(MAX_R, Math.max(MIN_R, aoa.length + 5));
+      const cols = Math.min(
+        MAX_C,
+        Math.max(MIN_C, aoa.reduce((m, row) => Math.max(m, Array.isArray(row) ? row.length : 0), 0) + 2)
+      );
+      const out = [];
+      for (let r = 0; r < rows; r++) {
+        const src = Array.isArray(aoa[r]) ? aoa[r] : [];
+        const line = [];
+        for (let c = 0; c < cols; c++) line.push(src[c] != null ? String(src[c]) : '');
+        out.push(line);
+      }
+      return out;
+    };
+
+    let grid = matrixFromSheet(activeName);
+    let dirty = false;
+    let autosaveTimer = null;
+
+    document.getElementById('sheet-editor-overlay')?.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'sheet-editor-overlay';
+    overlay.className = 'modal-overlay sheet-editor-overlay';
+    overlay.innerHTML = `
+      <div class="modal sheet-editor-modal" role="dialog" aria-modal="true" aria-label="스프레드시트 편집">
+        <div class="modal-head sheet-editor-head">
+          <div class="sheet-editor-title-wrap">
+            <div class="sheet-editor-title">${escapeHtml(msg.fileName || '스프레드시트')}</div>
+            <div class="sheet-editor-sub">저장하면 채팅 상대에게도 바로 반영됩니다. (동시 편집 충돌 시 마지막 저장이 우선)</div>
+          </div>
+          <button type="button" class="video-call-icon-btn" id="sheet-editor-close" aria-label="닫기">✕</button>
+        </div>
+        <div class="sheet-editor-tabs" id="sheet-editor-tabs"></div>
+        <div class="sheet-editor-body"><div class="sheet-editor-scroll" id="sheet-editor-grid"></div></div>
+        <div class="modal-actions sheet-editor-actions">
+          <button type="button" class="btn btn-secondary" id="sheet-editor-download">다운로드</button>
+          <button type="button" class="btn btn-secondary" id="sheet-editor-addrow">행 추가</button>
+          <button type="button" class="btn btn-primary" id="sheet-editor-save">저장</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    view.modal = 'sheet-editor';
+
+    const gridEl = overlay.querySelector('#sheet-editor-grid');
+    const tabsEl = overlay.querySelector('#sheet-editor-tabs');
+
+    const colLabel = (i) => {
+      let n = i;
+      let s = '';
+      do {
+        s = String.fromCharCode(65 + (n % 26)) + s;
+        n = Math.floor(n / 26) - 1;
+      } while (n >= 0);
+      return s;
+    };
+
+    const readGridFromDom = () => {
+      const rows = [];
+      gridEl.querySelectorAll('tr[data-r]').forEach((tr) => {
+        const line = [];
+        tr.querySelectorAll('td[contenteditable]').forEach((td) => {
+          line.push((td.textContent || '').replace(/\u00a0/g, ' '));
+        });
+        rows.push(line);
+      });
+      grid = rows;
+    };
+
+    const commitActiveSheetToWb = () => {
+      readGridFromDom();
+      const trimmed = grid.map((row) => row.slice());
+      while (trimmed.length && trimmed[trimmed.length - 1].every((c) => !String(c || '').trim())) trimmed.pop();
+      const ws = XLSX.utils.aoa_to_sheet(trimmed.length ? trimmed : [['']]);
+      wb.Sheets[activeName] = ws;
+      if (!wb.SheetNames.includes(activeName)) wb.SheetNames.push(activeName);
+    };
+
+    const renderTabs = () => {
+      tabsEl.innerHTML = sheetNames
+        .map(
+          (n) =>
+            `<button type="button" class="sheet-tab${n === activeName ? ' sheet-tab--on' : ''}" data-sheet="${escapeHtml(n)}">${escapeHtml(n)}</button>`
+        )
+        .join('');
+    };
+
+    const renderGrid = () => {
+      const cols = grid[0] ? grid[0].length : MIN_C;
+      let head = '<tr class="sheet-row-head"><th class="sheet-corner"></th>';
+      for (let c = 0; c < cols; c++) head += `<th>${colLabel(c)}</th>`;
+      head += '</tr>';
+      let body = '';
+      for (let r = 0; r < grid.length; r++) {
+        body += `<tr data-r="${r}"><th>${r + 1}</th>`;
+        for (let c = 0; c < cols; c++) {
+          body += `<td contenteditable="true" spellcheck="false" data-r="${r}" data-c="${c}">${escapeHtml(grid[r][c] || '')}</td>`;
+        }
+        body += '</tr>';
+      }
+      gridEl.innerHTML = `<table class="sheet-table">${head}${body}</table>`;
+    };
+
+    const markDirty = () => {
+      dirty = true;
+      clearTimeout(autosaveTimer);
+      autosaveTimer = setTimeout(() => {
+        saveToMessage(false);
+      }, 1200);
+    };
+
+    const saveToMessage = (toast) => {
+      try {
+        commitActiveSheetToWb();
+        const lower = String(msg.fileName || '').toLowerCase();
+        const asCsv = lower.endsWith('.csv');
+        let dataUrl;
+        if (asCsv) {
+          const csv = XLSX.utils.sheet_to_csv(wb.Sheets[activeName] || {});
+          dataUrl = 'data:text/csv;base64,' + btoa(unescape(encodeURIComponent(csv)));
+          msg.fileMime = 'text/csv';
+        } else {
+          const b64 = XLSX.write(wb, { bookType: 'xlsx', type: 'base64' });
+          dataUrl =
+            'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,' + b64;
+          msg.fileMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+          if (lower.endsWith('.xls') || lower.endsWith('.xlsm')) {
+            // 편집 결과는 xlsx 로 저장
+            if (!/\.xlsx$/i.test(msg.fileName || '')) msg.fileName = String(msg.fileName || 'sheet').replace(/\.xls[xm]?$/i, '') + '.xlsx';
+          }
+        }
+        msg.file = dataUrl;
+        room.updatedAt = Date.now();
+        room.lastPreview = '📊 ' + (msg.fileName || '스프레드시트');
+        saveState();
+        dirty = false;
+        if (toast !== false) showToast('스프레드시트를 저장했습니다. 상대 화면에도 곧 반영됩니다.');
+        return true;
+      } catch (e) {
+        showToast('저장에 실패했습니다. 파일이 너무 크면 행을 줄여 주세요.');
+        return false;
+      }
+    };
+
+    const close = () => {
+      if (dirty) {
+        if (!confirm('저장하지 않은 변경이 있습니다. 저장하고 닫을까요?')) {
+          /* discard */
+        } else if (!saveToMessage(true)) {
+          return;
+        }
+      }
+      clearTimeout(autosaveTimer);
+      overlay.remove();
+      view.modal = null;
+    };
+
+    renderTabs();
+    renderGrid();
+
+    tabsEl.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('[data-sheet]');
+      if (!btn) return;
+      const name = btn.getAttribute('data-sheet');
+      if (!name || name === activeName) return;
+      commitActiveSheetToWb();
+      activeName = name;
+      grid = matrixFromSheet(activeName);
+      renderTabs();
+      renderGrid();
+    });
+
+    gridEl.addEventListener('input', () => markDirty());
+    overlay.querySelector('#sheet-editor-close').addEventListener('click', close);
+    overlay.querySelector('#sheet-editor-save').addEventListener('click', () => saveToMessage(true));
+    overlay.querySelector('#sheet-editor-download').addEventListener('click', () => {
+      commitActiveSheetToWb();
+      if (dirty) saveToMessage(false);
+      downloadDataUrlAsFile(msg.file, msg.fileName || 'sheet.xlsx');
+    });
+    overlay.querySelector('#sheet-editor-addrow').addEventListener('click', () => {
+      readGridFromDom();
+      if (grid.length >= MAX_R) {
+        showToast('행은 최대 ' + MAX_R + '개까지 편집할 수 있습니다.');
+        return;
+      }
+      const cols = grid[0] ? grid[0].length : MIN_C;
+      grid.push(Array.from({ length: cols }, () => ''));
+      renderGrid();
+      markDirty();
+    });
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) close();
+    });
   }
 
   function chatAudioHtml(m) {
@@ -6598,6 +6857,23 @@
         openZoomMeeting(zoomLink.getAttribute('href') || '');
         return;
       }
+      const sheetOpen = ev.target.closest('[data-chat-sheet-open]');
+      if (sheetOpen) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openSpreadsheetEditor(view.roomId, sheetOpen.getAttribute('data-chat-sheet-open'));
+        return;
+      }
+      const fileDl = ev.target.closest('[data-chat-file-dl]');
+      if (fileDl) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const mid = fileDl.getAttribute('data-chat-file-dl');
+        const msgs = state.messages[view.roomId] || [];
+        const msg = msgs.find((x) => x && String(x.id) === String(mid));
+        if (msg && msg.file) downloadDataUrlAsFile(msg.file, msg.fileName || '첨부파일');
+        return;
+      }
       const fileCard = ev.target.closest('.chat-file-card');
       if (fileCard) {
         ev.preventDefault();
@@ -6605,7 +6881,9 @@
         const mid = fileCard.getAttribute('data-chat-file-id');
         const msgs = state.messages[view.roomId] || [];
         const msg = msgs.find((x) => x && String(x.id) === String(mid));
-        if (msg && msg.file) downloadDataUrlAsFile(msg.file, msg.fileName || '첨부파일');
+        if (!msg || !msg.file) return;
+        if (isSpreadsheetAttachment(msg)) openSpreadsheetEditor(view.roomId, mid);
+        else downloadDataUrlAsFile(msg.file, msg.fileName || '첨부파일');
         return;
       }
       const rc = ev.target.closest('.msg-read-receipt');
