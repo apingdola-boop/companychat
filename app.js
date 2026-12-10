@@ -2167,6 +2167,7 @@
     const chatLayout = !!(state.me && view.screen === 'chat');
     const appEl = document.getElementById('app');
     if (appEl) appEl.classList.toggle('app--chat-layout', chatLayout);
+    document.documentElement.classList.toggle('html--chat-locked', chatLayout);
     document.body.classList.toggle('body--chat-locked', chatLayout);
   }
 
