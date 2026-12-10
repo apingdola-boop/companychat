@@ -451,6 +451,44 @@ function mergeMessageMaps(serverMsgs, clientMsgs) {
   }
   return out;
 }
+function mergeRoomsById(serverRooms, clientRooms) {
+  const byId = new Map();
+  for (const r of Array.isArray(serverRooms) ? serverRooms : []) {
+    if (r && r.id) byId.set(String(r.id), r);
+  }
+  for (const r of Array.isArray(clientRooms) ? clientRooms : []) {
+    if (!r || !r.id) continue;
+    const id = String(r.id);
+    const cur = byId.get(id);
+    if (!cur) {
+      byId.set(id, r);
+      continue;
+    }
+    const tu = Number(r.updatedAt) || 0;
+    const tc = Number(cur.updatedAt) || 0;
+    byId.set(id, tu >= tc ? Object.assign({}, cur, r) : Object.assign({}, r, cur));
+  }
+  return Array.from(byId.values()).sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+}
+
+function mergeLastReadByUser(baseMap, incomingMap) {
+  const out = {};
+  const base = baseMap && typeof baseMap === 'object' ? baseMap : {};
+  const incoming = incomingMap && typeof incomingMap === 'object' ? incomingMap : {};
+  const userIds = new Set([].concat(Object.keys(base), Object.keys(incoming)));
+  for (const uid of userIds) {
+    const b = base[uid] && typeof base[uid] === 'object' ? base[uid] : {};
+    const i = incoming[uid] && typeof incoming[uid] === 'object' ? incoming[uid] : {};
+    const roomIds = new Set([].concat(Object.keys(b), Object.keys(i)));
+    const inner = {};
+    for (const roomId of roomIds) {
+      const v = Math.max(Number(b[roomId]) || 0, Number(i[roomId]) || 0);
+      if (v > 0) inner[roomId] = v;
+    }
+    if (Object.keys(inner).length) out[uid] = inner;
+  }
+  return out;
+}
 
 function cloneJsonObject(o) {
   try {
@@ -502,9 +540,13 @@ function mergeSharedUpdate(payload) {
 
   shared = {
     ...shared,
-    accounts: Array.isArray(payload.accounts) ? payload.accounts : shared.accounts,
-    projects: Array.isArray(payload.projects) ? payload.projects : shared.projects,
-    rooms: Array.isArray(payload.rooms) ? payload.rooms : shared.rooms,
+    accounts: Array.isArray(payload.accounts) && payload.accounts.length ? payload.accounts : shared.accounts,
+    projects: Array.isArray(payload.projects)
+      ? payload.projects.length || !(shared.projects && shared.projects.length)
+        ? payload.projects
+        : shared.projects
+      : shared.projects,
+    rooms: Array.isArray(payload.rooms) ? mergeRoomsById(shared.rooms, payload.rooms) : shared.rooms,
     messages:
       payload.messages && typeof payload.messages === 'object'
         ? mergeMessageMaps(shared.messages, payload.messages)
@@ -515,7 +557,9 @@ function mergeSharedUpdate(payload) {
         ? payload.pinnedChatsByUser
         : shared.pinnedChatsByUser,
     lastReadByUser:
-      payload.lastReadByUser && typeof payload.lastReadByUser === 'object' ? payload.lastReadByUser : shared.lastReadByUser,
+      payload.lastReadByUser && typeof payload.lastReadByUser === 'object'
+        ? mergeLastReadByUser(shared.lastReadByUser, payload.lastReadByUser)
+        : shared.lastReadByUser,
     chatNotifyMutedByUser:
       payload.chatNotifyMutedByUser && typeof payload.chatNotifyMutedByUser === 'object'
         ? payload.chatNotifyMutedByUser

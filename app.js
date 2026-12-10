@@ -871,6 +871,77 @@
     return 'u' + Math.random().toString(36).slice(2, 11) + Date.now().toString(36);
   }
 
+  function mergeMessageMapsClient(baseMsgs, incomingMsgs) {
+    const base = baseMsgs && typeof baseMsgs === 'object' ? baseMsgs : {};
+    if (!incomingMsgs || typeof incomingMsgs !== 'object') return base;
+    const out = { ...base };
+    for (const roomId of Object.keys(incomingMsgs)) {
+      const incoming = incomingMsgs[roomId];
+      if (!Array.isArray(incoming)) continue;
+      const cur = Array.isArray(out[roomId]) ? out[roomId] : [];
+      const byId = new Map();
+      for (const m of cur) {
+        if (m && typeof m === 'object' && m.id) byId.set(String(m.id), m);
+      }
+      for (const m of incoming) {
+        if (m && typeof m === 'object' && m.id) byId.set(String(m.id), m);
+      }
+      out[roomId] = Array.from(byId.values()).sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0));
+    }
+    return out;
+  }
+
+  function mergeRoomsByIdClient(baseRooms, incomingRooms) {
+    const byId = new Map();
+    for (const r of Array.isArray(baseRooms) ? baseRooms : []) {
+      if (r && r.id) byId.set(String(r.id), r);
+    }
+    for (const r of Array.isArray(incomingRooms) ? incomingRooms : []) {
+      if (!r || !r.id) continue;
+      const id = String(r.id);
+      const cur = byId.get(id);
+      if (!cur) {
+        byId.set(id, r);
+        continue;
+      }
+      const tu = Number(r.updatedAt) || 0;
+      const tc = Number(cur.updatedAt) || 0;
+      byId.set(id, tu >= tc ? { ...cur, ...r } : { ...r, ...cur });
+    }
+    return Array.from(byId.values()).sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+  }
+
+  function mergeLastReadByUserClient(baseMap, incomingMap) {
+    const out = {};
+    const base = baseMap && typeof baseMap === 'object' ? baseMap : {};
+    const incoming = incomingMap && typeof incomingMap === 'object' ? incomingMap : {};
+    const userIds = new Set([...Object.keys(base), ...Object.keys(incoming)]);
+    for (const uid of userIds) {
+      const b = base[uid] && typeof base[uid] === 'object' ? base[uid] : {};
+      const i = incoming[uid] && typeof incoming[uid] === 'object' ? incoming[uid] : {};
+      const roomIds = new Set([...Object.keys(b), ...Object.keys(i)]);
+      const inner = {};
+      for (const roomId of roomIds) {
+        const tb = Number(b[roomId]) || 0;
+        const ti = Number(i[roomId]) || 0;
+        const v = Math.max(tb, ti);
+        if (v > 0) inner[roomId] = v;
+      }
+      if (Object.keys(inner).length) out[uid] = inner;
+    }
+    return out;
+  }
+
+  function countMessagesInMap(msgMap) {
+    if (!msgMap || typeof msgMap !== 'object') return 0;
+    let n = 0;
+    for (const roomId of Object.keys(msgMap)) {
+      const arr = msgMap[roomId];
+      if (Array.isArray(arr)) n += arr.length;
+    }
+    return n;
+  }
+
   async function hashPassword(plain) {
     const t = String(plain);
     if (!window.crypto || !crypto.subtle) {
@@ -1297,14 +1368,32 @@
         ? state.trafficExpenseResetAt
         : 0;
     state.trafficExpenseResetAt = Math.max(curResetAt, incomingResetAt);
-    state.accounts = Array.isArray(payload.accounts) ? payload.accounts : [];
-    state.projects = Array.isArray(payload.projects) ? payload.projects : [];
-    state.rooms = Array.isArray(payload.rooms) ? payload.rooms : [];
-    state.messages = payload.messages && typeof payload.messages === 'object' ? payload.messages : {};
-    state.feedbackThreads = Array.isArray(payload.feedbackThreads) ? payload.feedbackThreads : [];
-    state.pinnedChatsByUser =
-      payload.pinnedChatsByUser && typeof payload.pinnedChatsByUser === 'object' ? payload.pinnedChatsByUser : {};
-    state.lastReadByUser = payload.lastReadByUser && typeof payload.lastReadByUser === 'object' ? payload.lastReadByUser : {};
+    const prevMsgCount = countMessagesInMap(state.messages);
+    if (Array.isArray(payload.accounts) && payload.accounts.length) state.accounts = payload.accounts;
+    else if (Array.isArray(payload.accounts) && !state.accounts.length) state.accounts = payload.accounts;
+    if (Array.isArray(payload.projects)) {
+      state.projects = payload.projects.length || !Array.isArray(state.projects) ? payload.projects : state.projects;
+    }
+    state.rooms = mergeRoomsByIdClient(state.rooms, Array.isArray(payload.rooms) ? payload.rooms : []);
+    state.messages = mergeMessageMapsClient(
+      state.messages,
+      payload.messages && typeof payload.messages === 'object' ? payload.messages : {}
+    );
+    if (Array.isArray(payload.feedbackThreads)) state.feedbackThreads = payload.feedbackThreads;
+    if (payload.pinnedChatsByUser && typeof payload.pinnedChatsByUser === 'object') {
+      state.pinnedChatsByUser = payload.pinnedChatsByUser;
+    }
+    state.lastReadByUser = mergeLastReadByUserClient(
+      state.lastReadByUser,
+      payload.lastReadByUser && typeof payload.lastReadByUser === 'object' ? payload.lastReadByUser : {}
+    );
+    if (prevMsgCount > 0 && countMessagesInMap(payload.messages) < prevMsgCount) {
+      queueMicrotask(() => {
+        try {
+          saveState();
+        } catch (_) {}
+      });
+    }
     state.chatNotifyMutedByUser =
       payload.chatNotifyMutedByUser && typeof payload.chatNotifyMutedByUser === 'object' ? payload.chatNotifyMutedByUser : {};
     state.chatNotifyMutedRoomsByUser =
@@ -2078,6 +2167,7 @@
     const chatLayout = !!(state.me && view.screen === 'chat');
     const appEl = document.getElementById('app');
     if (appEl) appEl.classList.toggle('app--chat-layout', chatLayout);
+    document.body.classList.toggle('body--chat-locked', chatLayout);
   }
 
   function render() {
@@ -5537,12 +5627,13 @@
   }
 
   function groupReadStatusForMessage(room, msg) {
-    if (!state.me || state.me.role !== 'supervisor') return null;
-    if (!state.me || !room || room.type !== 'group' || !Array.isArray(room.memberIds) || !msg) return null;
+    if (!state.me || !room || !Array.isArray(room.memberIds) || !msg) return null;
     if (msg.senderId !== state.me.id) return null;
+    if (room.type === 'group' && state.me.role !== 'supervisor') return null;
+    if (room.type !== 'group' && room.type !== 'dm') return null;
     const msgTs = Number(msg.ts) || 0;
     const targets = room.memberIds.filter((id) => id && id !== state.me.id);
-    if (!targets.length) return { readIds: [], unreadIds: [], noTargets: true };
+    if (!targets.length) return { readIds: [], unreadIds: [], noTargets: true, isDm: room.type === 'dm' };
     const readIds = [];
     const unreadIds = [];
     for (const uid of targets) {
@@ -5553,15 +5644,19 @@
       if (lastRead >= msgTs) readIds.push(uid);
       else unreadIds.push(uid);
     }
-    return { readIds, unreadIds };
+    return { readIds, unreadIds, isDm: room.type === 'dm' };
   }
 
   function groupReadReceiptHtml(room, msg) {
     const status = groupReadStatusForMessage(room, msg);
     if (!status) return '';
-    const { readIds, unreadIds, noTargets } = status;
+    const { readIds, unreadIds, noTargets, isDm } = status;
     if (noTargets) {
       return `<span class="msg-read-receipt msg-read-receipt--muted">읽음 확인 대상 없음</span>`;
+    }
+    if (isDm) {
+      const label = unreadIds.length ? '안읽음' : '읽음';
+      return `<span class="msg-read-receipt msg-read-receipt--dm">${escapeHtml(label)}</span>`;
     }
     const toDisplayNames = (ids) =>
       ids

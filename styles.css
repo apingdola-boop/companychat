@@ -89,6 +89,14 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+body.body--chat-locked {
+  overflow: hidden;
+  height: 100dvh;
+  height: -webkit-fill-available;
+  max-height: 100dvh;
+  max-height: -webkit-fill-available;
+}
+
 button,
 input,
 select,
@@ -1324,15 +1332,34 @@ h1 {
 }
 
 .messages {
-  flex: 1;
+  flex: 1 1 auto;
   overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 1rem;
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
   min-height: 0;
-  padding-bottom: calc(1rem + var(--safe-bottom));
+  max-height: 100%;
+  padding-bottom: 1rem;
   background: var(--bg);
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+
+.messages::-webkit-scrollbar {
+  width: 8px;
+}
+
+.messages::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+  border-radius: 999px;
+}
+
+.messages::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 /* position:fixed 입력창 + 키보드 + resizes-content 조합이 모바일에서 뷰포트를 반복 조정(키보드 튐)함 — 문서 흐름에 두고 textarea 유지와 IME 안정에 유리 */
@@ -1477,6 +1504,13 @@ h1 {
 .msg-read-receipt.msg-read-receipt--muted {
   text-decoration: none;
   cursor: default;
+}
+
+.msg-read-receipt.msg-read-receipt--dm {
+  text-decoration: none;
+  cursor: default;
+  color: var(--msg-time-me);
+  font-weight: 600;
 }
 
 .read-status-list {
