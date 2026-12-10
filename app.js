@@ -1009,6 +1009,31 @@
     return ` · @${escapeHtml(u.loginId)}`;
   }
 
+  function personRoleTeamLabel(u) {
+    if (!u) return '';
+    const role = ROLES[u.role] ? ROLES[u.role].label : '';
+    if (u.role === 'interviewer') {
+      const team = teamLabel(u.team) || '팀 미지정';
+      return role ? role + ' · ' + team : team;
+    }
+    return role;
+  }
+
+  function personLoginDisplay(u) {
+    if (!u || shouldHidePublicLoginId(u.role)) return '—';
+    return '@' + String(u.loginId || '');
+  }
+
+  function personPickRowHtml(u, { selected, mode } = {}) {
+    const sel = selected ? ' person-pick-row--selected' : '';
+    const modeCls = mode === 'check' ? ' person-pick-row--check' : '';
+    return `<button type="button" class="person-pick-row${sel}${modeCls}" role="option" data-person-id="${escapeHtml(u.id)}" aria-selected="${selected ? 'true' : 'false'}">
+      <span class="person-pick-name">${escapeHtml(u.name || '')}</span>
+      <span class="person-pick-role">${escapeHtml(personRoleTeamLabel(u))}</span>
+      <span class="person-pick-id">${escapeHtml(personLoginDisplay(u))}</span>
+    </button>`;
+  }
+
   function normalizeRoomModeration(room) {
     if (!room) return;
     /** 실시간 동기화·구버전 데이터에서 type 누락 시 2인 방은 1:1(dm)으로 간주 (면접원 단체방 잠금 오동작 방지) */
@@ -5269,9 +5294,12 @@
   }
 
   function newChatMemberRowHtml(u) {
-    return `<label class="newchat-mem-label" data-mem-id="${u.id}"><input type="checkbox" value="${u.id}" /><span class="check-list-txt">${escapeHtml(u.name)} · ${ROLES[u.role].label}${
-      u.role === 'interviewer' && teamLabel(u.team) ? ' · ' + escapeHtml(teamLabel(u.team)) : ''
-    }${publicLoginIdListSuffixEscaped(u)}</span></label>`;
+    return `<label class="newchat-mem-label person-pick-row person-pick-row--check" data-mem-id="${u.id}">
+      <input type="checkbox" value="${u.id}" />
+      <span class="person-pick-name">${escapeHtml(u.name || '')}</span>
+      <span class="person-pick-role">${escapeHtml(personRoleTeamLabel(u))}</span>
+      <span class="person-pick-id">${escapeHtml(personLoginDisplay(u))}</span>
+    </label>`;
   }
 
   function groupNewChatMembersChecklistHtml(others) {
@@ -5426,19 +5454,18 @@
               <p class="caption" style="margin-top:0.35rem">상대가 <strong>한 명만</strong> 남으면 자동 선택됩니다. 같은 상태에서 <strong>Enter</strong>를 누르면 바로 1:1 방이 열립니다.</p>
             </div>
             <div class="field">
-              <label for="dm-select">1:1 대화 — 상대 선택</label>
-              <select id="dm-select" class="field" style="margin-top:0.35rem">
-                <option value="">선택…</option>
-                ${others
-                  .map((u) => {
-                    const teamS =
-                      u.role === 'interviewer' && teamLabel(u.team)
-                        ? ' · ' + escapeHtml(teamLabel(u.team))
-                        : '';
-                    return `<option value="${u.id}">${escapeHtml(u.name)} (${ROLES[u.role].label}${teamS})${publicLoginIdListSuffixEscaped(u)}</option>`;
-                  })
-                  .join('')}
-              </select>
+              <label>1:1 대화 — 상대 선택</label>
+              <input type="hidden" id="dm-select" value="" />
+              <div class="person-pick" style="margin-top:0.35rem">
+                <div class="person-pick-head" aria-hidden="true">
+                  <span>이름</span>
+                  <span>역할 · 팀</span>
+                  <span>아이디</span>
+                </div>
+                <div class="person-pick-list" id="dm-pick-list" role="listbox" aria-label="1:1 상대 목록">
+                  ${others.map((u) => personPickRowHtml(u, { selected: false })).join('')}
+                </div>
+              </div>
               <button type="button" class="btn btn-primary" id="btn-dm" style="margin-top:0.75rem">1:1 방 열기</button>
             </div>
           </div>
@@ -5484,6 +5511,7 @@
     const dmSearchIn = overlay.querySelector('#newchat-search-dm');
     const groupSearchIn = overlay.querySelector('#newchat-search-group');
     const dmSelect = overlay.querySelector('#dm-select');
+    const dmPickList = overlay.querySelector('#dm-pick-list');
     const tabDm = overlay.querySelector('#newchat-tab-dm');
     const tabGroup = overlay.querySelector('#newchat-tab-group');
     const panelDm = overlay.querySelector('#newchat-panel-dm');
@@ -5525,25 +5553,41 @@
     tabDm?.addEventListener('click', () => setNewChatMode('dm'));
     tabGroup?.addEventListener('click', () => setNewChatMode('group'));
     setNewChatMode('dm');
+    function syncDmPickSelectionUi() {
+      const cur = dmSelect ? dmSelect.value : '';
+      dmPickList?.querySelectorAll('.person-pick-row').forEach((row) => {
+        const on = row.getAttribute('data-person-id') === cur;
+        row.classList.toggle('person-pick-row--selected', on);
+        row.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+    }
+
     function applyDmSearchFilter() {
       const q = dmSearchIn ? dmSearchIn.value || '' : '';
-      Array.from(dmSelect.options).forEach((opt, idx) => {
-        if (idx === 0 || !opt.value) {
-          opt.hidden = false;
-          return;
-        }
-        const u = others.find((x) => x.id === opt.value);
-        opt.hidden = !!(u && !accountMatchesSearch(u, q));
+      const visibleIds = [];
+      dmPickList?.querySelectorAll('.person-pick-row').forEach((row) => {
+        const id = row.getAttribute('data-person-id');
+        const u = others.find((x) => x.id === id);
+        const show = !u || accountMatchesSearch(u, q);
+        row.classList.toggle('hidden', !show);
+        if (show && id) visibleIds.push(id);
       });
-      const visibleDmOpts = Array.from(dmSelect.options).filter((opt, idx) => idx > 0 && opt.value && !opt.hidden);
-      if (visibleDmOpts.length === 1) {
-        dmSelect.value = visibleDmOpts[0].value;
-      } else {
-        const cur = dmSelect.value;
-        const curStill = visibleDmOpts.some((o) => o.value === cur);
-        if (!curStill) dmSelect.value = '';
+      if (visibleIds.length === 1) {
+        if (dmSelect) dmSelect.value = visibleIds[0];
+      } else if (dmSelect && dmSelect.value && !visibleIds.includes(dmSelect.value)) {
+        dmSelect.value = '';
       }
+      syncDmPickSelectionUi();
     }
+
+    dmPickList?.addEventListener('click', (ev) => {
+      const row = ev.target.closest('.person-pick-row');
+      if (!row || row.classList.contains('hidden')) return;
+      const id = row.getAttribute('data-person-id') || '';
+      if (!id || !dmSelect) return;
+      dmSelect.value = id;
+      syncDmPickSelectionUi();
+    });
 
     function applyGroupMemberSearchFilter() {
       const q = groupSearchIn ? groupSearchIn.value || '' : '';
