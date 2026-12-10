@@ -1152,6 +1152,90 @@ h1 {
   background: #1a1a1a;
 }
 
+.video-call-shell--zoom {
+  max-width: 480px;
+  margin: auto;
+  max-height: min(92vh, 640px);
+  border-radius: 16px;
+  overflow: auto;
+  background: var(--surface);
+}
+
+.video-call-shell--zoom .video-call-toolbar {
+  border-bottom: none;
+  padding: 0.85rem 1rem 1rem;
+}
+
+.video-call-shell--zoom .field label {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin-bottom: 0.3rem;
+}
+
+.video-call-shell--zoom .field input {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  padding: 0.65rem 0.75rem;
+  color: var(--text);
+}
+
+.chat-link {
+  color: var(--accent);
+  text-decoration: underline;
+  word-break: break-all;
+}
+
+.bubble-row.me .chat-link {
+  color: #dce6ff;
+}
+
+.zoom-join-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0.35rem 0 0;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid rgba(45, 140, 255, 0.45);
+  background: rgba(45, 140, 255, 0.16);
+  color: #2d8cff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.bubble-row.me .zoom-join-btn {
+  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+.zoom-invite-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: min(220px, 70vw);
+}
+
+.zoom-invite-title {
+  font-weight: 700;
+  font-size: 0.9rem;
+}
+
+.zoom-invite-url {
+  font-size: 0.72rem;
+  opacity: 0.85;
+  word-break: break-all;
+}
+
+.bubble.bubble--zoom {
+  max-width: 100%;
+}
+
 .chat-screen-wrap.screen {
   padding: 0;
   flex: 1 1 0%;

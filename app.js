@@ -1901,70 +1901,240 @@
     return parts.join(' · ');
   }
 
-  /** Jitsi Meet 회의실 경로 (채팅방 id 기준, 참가자가 동일하면 같은 화상방) */
-  function jitsiRoomSlugForRoom(room) {
-    if (!room || !room.id) return 'CompanyChat-room';
-    const safe = String(room.id).replace(/[^a-zA-Z0-9]/g, '');
-    const core = safe.length >= 6 ? safe : 'x' + String(room.updatedAt || Date.now()).replace(/\D/g, '').slice(-10);
-    return 'CompanyChat-' + core.slice(0, 40);
+  const LS_ZOOM_DEFAULT_URL = 'company-chat-zoom-default-url';
+
+  function getSavedZoomDefaultUrl() {
+    try {
+      return String(localStorage.getItem(LS_ZOOM_DEFAULT_URL) || '').trim();
+    } catch (_) {
+      return '';
+    }
   }
 
-  function jitsiMeetUrlForRoom(room) {
-    const base =
-      typeof window.__JITSI_BASE__ === 'string' && window.__JITSI_BASE__.trim()
-        ? window.__JITSI_BASE__.trim().replace(/\/$/, '')
-        : 'https://meet.jit.si';
-    return `${base}/${jitsiRoomSlugForRoom(room)}`;
+  function setSavedZoomDefaultUrl(url) {
+    try {
+      const u = String(url || '').trim();
+      if (u) localStorage.setItem(LS_ZOOM_DEFAULT_URL, u);
+      else localStorage.removeItem(LS_ZOOM_DEFAULT_URL);
+    } catch (_) {}
+  }
+
+  function normalizePossibleUrl(raw) {
+    let s = String(raw || '').trim();
+    if (!s) return '';
+    s = s.replace(/[)\],.]+$/g, '');
+    if (/^zoomus:\/\//i.test(s)) return s;
+    if (!/^https?:\/\//i.test(s)) s = 'https://' + s;
+    return s;
+  }
+
+  function isZoomMeetingUrl(raw) {
+    const s = normalizePossibleUrl(raw);
+    if (!s) return false;
+    if (/^zoomus:\/\//i.test(s)) return true;
+    try {
+      const u = new URL(s);
+      const h = u.hostname.toLowerCase();
+      const hostOk = h === 'zoom.us' || h.endsWith('.zoom.us') || h === 'zoom.com' || h.endsWith('.zoom.com');
+      if (!hostOk) return false;
+      return /\/(j|w|my|start|wc)\b/i.test(u.pathname) || /\/j\//i.test(u.pathname);
+    } catch (_) {
+      return /zoom\.us\/(j|w|my)\//i.test(s);
+    }
+  }
+
+  function extractFirstZoomUrl(text) {
+    const s = String(text || '');
+    const re = /(https?:\/\/[^\s<>"']*zoom\.us[^\s<>"']+|https?:\/\/[^\s<>"']*zoom\.com[^\s<>"']+|zoomus:\/\/[^\s<>"']+)/gi;
+    let m;
+    while ((m = re.exec(s))) {
+      const cand = normalizePossibleUrl(m[0]);
+      if (isZoomMeetingUrl(cand)) return cand;
+    }
+    return '';
+  }
+
+  function zoomHttpsToAppDeepLink(httpsUrl) {
+    try {
+      const u = new URL(normalizePossibleUrl(httpsUrl));
+      const path = u.pathname || '';
+      const conf = (path.match(/\/j\/(\d+)/) || path.match(/\/w\/(\d+)/) || [])[1];
+      if (!conf) return '';
+      const pwd = u.searchParams.get('pwd') || '';
+      let deep = 'zoomus://zoom.us/join?confno=' + encodeURIComponent(conf);
+      if (pwd) deep += '&pwd=' + encodeURIComponent(pwd);
+      return deep;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function openZoomMeeting(rawUrl) {
+    const url = normalizePossibleUrl(rawUrl);
+    if (!url || !isZoomMeetingUrl(url)) {
+      showToast('올바른 Zoom 주소를 입력해 주세요.');
+      return false;
+    }
+    const httpsUrl = /^zoomus:\/\//i.test(url) ? url.replace(/^zoomus:\/\//i, 'https://') : url;
+    const deep = /^zoomus:\/\//i.test(url) ? url : zoomHttpsToAppDeepLink(httpsUrl);
+    try {
+      if (deep) {
+        const a = document.createElement('a');
+        a.href = deep;
+        a.rel = 'noopener';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+    } catch (_) {}
+    try {
+      window.open(httpsUrl, '_blank', 'noopener,noreferrer');
+    } catch (_) {
+      location.href = httpsUrl;
+    }
+    return true;
+  }
+
+  function formatChatTextHtml(raw) {
+    const s = String(raw || '');
+    if (!s) return '';
+    const re = /(https?:\/\/[^\s<>"']+|zoomus:\/\/[^\s<>"']+)/gi;
+    let out = '';
+    let last = 0;
+    let m;
+    while ((m = re.exec(s))) {
+      out += escapeHtml(s.slice(last, m.index)).replace(/\n/g, '<br/>');
+      let url = m[0];
+      let trail = '';
+      const trim = url.match(/^(.*?)([)\],.]+)$/);
+      if (trim) {
+        url = trim[1];
+        trail = trim[2];
+      }
+      const norm = normalizePossibleUrl(url);
+      if (isZoomMeetingUrl(norm)) {
+        out +=
+          `<a class="chat-link chat-link--zoom" href="${escapeHtml(norm)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>` +
+          `<button type="button" class="zoom-join-btn" data-zoom-url="${escapeHtml(norm)}">Zoom 입장</button>`;
+      } else if (/^https?:\/\//i.test(norm)) {
+        out += `<a class="chat-link" href="${escapeHtml(norm)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>`;
+      } else {
+        out += escapeHtml(m[0]);
+        last = m.index + m[0].length;
+        continue;
+      }
+      out += escapeHtml(trail);
+      last = m.index + m[0].length;
+    }
+    out += escapeHtml(s.slice(last)).replace(/\n/g, '<br/>');
+    return out;
+  }
+
+  function zoomInviteCardHtml(m) {
+    const url = (m && m.zoomUrl) || extractFirstZoomUrl(m && m.text);
+    if (!url) return '';
+    return `<div class="zoom-invite-card">
+      <div class="zoom-invite-title">Zoom 화상 회의</div>
+      <div class="zoom-invite-url">${escapeHtml(url)}</div>
+      <button type="button" class="btn btn-primary zoom-join-btn" data-zoom-url="${escapeHtml(url)}">Zoom 입장</button>
+    </div>`;
+  }
+
+  function postZoomInviteToRoom(room, zoomUrl, { openAfter } = {}) {
+    if (!room || !state.me) return false;
+    const url = normalizePossibleUrl(zoomUrl);
+    if (!isZoomMeetingUrl(url)) {
+      showToast('Zoom 회의 주소(예: https://zoom.us/j/…)를 입력해 주세요.');
+      return false;
+    }
+    room.zoomMeetingUrl = url;
+    room.updatedAt = Date.now();
+    setSavedZoomDefaultUrl(url);
+    if (!state.messages[room.id]) state.messages[room.id] = [];
+    state.messages[room.id].push({
+      id: uid(),
+      senderId: state.me.id,
+      text: 'Zoom 화상 회의에 초대합니다.\n' + url,
+      image: null,
+      video: null,
+      audio: null,
+      file: null,
+      zoomUrl: url,
+      isZoomInvite: true,
+      ts: Date.now(),
+      isAnnouncement: false,
+    });
+    room.lastPreview = '📹 Zoom 회의';
+    saveState();
+    if (openAfter) openZoomMeeting(url);
+    return true;
   }
 
   function openVideoCallOverlay(roomId) {
     const room = state.rooms.find((r) => r.id === roomId);
     if (!room) return;
-    const slug = jitsiRoomSlugForRoom(room);
-    const url = jitsiMeetUrlForRoom(room);
     document.getElementById('video-call-overlay')?.remove();
-
+    const preset = room.zoomMeetingUrl || getSavedZoomDefaultUrl() || '';
     const overlay = document.createElement('div');
     overlay.id = 'video-call-overlay';
     overlay.className = 'video-call-overlay';
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
-    overlay.setAttribute('aria-label', '화상 회의');
-    const safeUrl = url.replace(/"/g, '&quot;');
+    overlay.setAttribute('aria-label', 'Zoom 화상 회의');
     overlay.innerHTML = `
-      <div class="video-call-shell">
+      <div class="video-call-shell video-call-shell--zoom">
         <div class="video-call-toolbar">
           <div class="video-call-toolbar-top">
-            <span class="video-call-title">화상 회의</span>
+            <span class="video-call-title">Zoom 화상</span>
             <button type="button" class="video-call-icon-btn" id="video-call-close" aria-label="닫기">✕</button>
           </div>
-          <p class="video-call-hint">같은 채팅방 사람은 모두 이 회의실로 들어옵니다. 모바일은「새 탭」이 더 잘 될 수 있습니다.</p>
+          <p class="video-call-hint">Zoom에서 회의를 만든 뒤 참가 링크를 붙여넣으세요. 「채팅에 보내고 입장」을 누르면 1:1·단체방 상대에게 링크가 가고, Zoom 앱/웹으로 바로 열립니다.</p>
+          <div class="field" style="margin:0.55rem 0 0.35rem">
+            <label for="zoom-url-input">Zoom 회의 주소</label>
+            <input type="url" id="zoom-url-input" placeholder="https://zoom.us/j/1234567890?pwd=…" value="${escapeHtml(preset)}" autocomplete="off" />
+          </div>
           <div class="video-call-toolbar-btns">
-            <button type="button" class="btn btn-secondary video-call-btn" id="video-call-copy">링크 복사</button>
-            <button type="button" class="btn btn-secondary video-call-btn" id="video-call-tab">새 탭</button>
+            <button type="button" class="btn btn-primary video-call-btn" id="zoom-send-open">채팅에 보내고 입장</button>
+            <button type="button" class="btn btn-secondary video-call-btn" id="zoom-send-only">채팅에만 보내기</button>
+            <button type="button" class="btn btn-secondary video-call-btn" id="zoom-open-only">입장만</button>
+            <button type="button" class="btn btn-secondary video-call-btn" id="zoom-start-new">Zoom에서 새 회의</button>
           </div>
         </div>
-        <iframe class="video-call-frame" src="${safeUrl}" allow="camera; microphone; fullscreen; display-capture; autoplay; clipboard-write" title="Jitsi Meet 화상 회의"></iframe>
       </div>
     `;
     document.body.appendChild(overlay);
     const close = () => overlay.remove();
+    const input = overlay.querySelector('#zoom-url-input');
     overlay.querySelector('#video-call-close').addEventListener('click', close);
-    overlay.querySelector('#video-call-tab').addEventListener('click', () => {
-      window.open(url, '_blank', 'noopener,noreferrer');
+    overlay.querySelector('#zoom-send-open').addEventListener('click', () => {
+      if (!postZoomInviteToRoom(room, input.value, { openAfter: true })) return;
+      close();
+      showToast('Zoom 초대 링크를 채팅에 보냈습니다.');
+      render();
     });
-    overlay.querySelector('#video-call-copy').addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(url);
-        showToast('회의 링크를 복사했습니다.');
-      } catch (_) {
-        window.prompt('링크를 복사해 주세요:', url);
-      }
+    overlay.querySelector('#zoom-send-only').addEventListener('click', () => {
+      if (!postZoomInviteToRoom(room, input.value, { openAfter: false })) return;
+      close();
+      showToast('Zoom 초대 링크를 채팅에 보냈습니다.');
+      render();
+    });
+    overlay.querySelector('#zoom-open-only').addEventListener('click', () => {
+      const url = normalizePossibleUrl(input.value);
+      if (!openZoomMeeting(url)) return;
+      setSavedZoomDefaultUrl(url);
+      room.zoomMeetingUrl = url;
+      saveState();
+    });
+    overlay.querySelector('#zoom-start-new').addEventListener('click', () => {
+      window.open('https://zoom.us/start/videomeeting', '_blank', 'noopener,noreferrer');
+      showToast('Zoom에서 회의를 만든 뒤, 참가 링크를 여기 칸에 붙여넣으세요.');
     });
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) close();
     });
+    setTimeout(() => input && input.focus(), 50);
   }
+
 
   function ensureDmRoom(otherId) {
     let room = state.rooms.find(
@@ -6074,16 +6244,18 @@
             : '';
         const audioHtml = chatAudioHtml(m);
         const fileHtml = chatFileCardHtml(m);
-        const mediaHtml = imgHtml + videoHtml + audioHtml + fileHtml;
+        const zoomHtml = m.isZoomInvite ? zoomInviteCardHtml(m) : '';
+        const mediaHtml = imgHtml + videoHtml + audioHtml + fileHtml + zoomHtml;
         const annClass = m.isAnnouncement || m.isRoomNotice ? ' announce' : '';
         const canAct = canDeleteChatMessage(m) || (room && room.type === 'group' && canPostRoomModeration());
         const actBtn = canAct
           ? `<button type="button" class="msg-action-btn" data-msg-action="${escapeHtml(String(m.id || ''))}" title="메시지 메뉴" aria-label="메시지 메뉴">···</button>`
           : '';
+        const textHtml = m.isZoomInvite ? '' : formatChatTextHtml(m.text);
         return `
           <div class="bubble-row ${isMe ? 'me' : 'them'}" data-msg-id="${escapeHtml(String(m.id || ''))}">
             ${!isMe ? `<div class="bubble-sender">${escapeHtml(name)}${senderTeam}</div>` : ''}
-            <div class="bubble${annClass}" title="${room && room.type === 'group' && canPostRoomModeration() ? '더블클릭하면 방 공지' : ''}">${escapeHtml(m.text).replace(/\n/g, '<br/>')}${mediaHtml}</div>
+            <div class="bubble${annClass}${m.isZoomInvite ? ' bubble--zoom' : ''}" title="${room && room.type === 'group' && canPostRoomModeration() ? '더블클릭하면 방 공지' : ''}">${textHtml}${mediaHtml}</div>
             <div class="msg-meta-row">
               <div class="msg-time">${formatTime(m.ts)}</div>
               ${actBtn}
@@ -6205,7 +6377,7 @@
             <div class="chat-title">${titleHtml}</div>
             <div class="chat-header-trailing">
               ${themeToggleButtonHtml('btn-theme--compact')}
-              <button type="button" class="chat-header-video" id="btn-video-call" title="화상 회의">화상</button>
+              <button type="button" class="chat-header-video" id="btn-video-call" title="Zoom 화상 회의">화상</button>
               <button type="button" class="chat-header-members" id="chat-members-btn" title="참가자">참가자</button>
               <button type="button" class="chat-header-leave" id="chat-leave-btn">나가기</button>
             </div>
@@ -6218,7 +6390,7 @@
             <div class="chat-title">${titleHtml}${dmStaffPresenceInTitle}</div>
             <div class="chat-header-trailing">
               ${themeToggleButtonHtml('btn-theme--compact')}
-              <button type="button" class="chat-header-video" id="btn-video-call" title="화상 회의">화상</button>
+              <button type="button" class="chat-header-video" id="btn-video-call" title="Zoom 화상 회의">화상</button>
               <button type="button" class="chat-header-leave" id="chat-leave-btn">나가기</button>
             </div>
           </div>
@@ -6291,6 +6463,20 @@
         ev.stopPropagation();
         const mid = act.getAttribute('data-msg-action');
         if (mid) openMessageActionSheet(view.roomId, mid);
+        return;
+      }
+      const zoomBtn = ev.target.closest('.zoom-join-btn');
+      if (zoomBtn) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openZoomMeeting(zoomBtn.getAttribute('data-zoom-url') || '');
+        return;
+      }
+      const zoomLink = ev.target.closest('a.chat-link--zoom');
+      if (zoomLink) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openZoomMeeting(zoomLink.getAttribute('href') || '');
         return;
       }
       const fileCard = ev.target.closest('.chat-file-card');
