@@ -3055,23 +3055,45 @@ html[data-theme='light'] .traffic-expense-grid tbody tr:hover td {
   border-radius: 12px;
   overflow: hidden;
   background: var(--surface);
+  width: 100%;
+}
+
+.person-pick-head,
+.person-pick-row {
+  display: grid !important;
+  grid-template-columns: 22% 39% 39%;
+  gap: 0;
+  width: 100%;
+  box-sizing: border-box;
+  align-items: stretch;
 }
 
 .person-pick-head {
-  display: grid;
-  grid-template-columns: minmax(5.5rem, 1.3fr) minmax(6.5rem, 1.4fr) minmax(4.5rem, 0.9fr);
-  gap: 0.5rem;
-  padding: 0.45rem 0.7rem;
+  padding: 0;
   background: var(--accent);
   color: var(--text-on-accent, #fff);
   font-size: 0.72rem;
   font-weight: 700;
 }
 
+.person-pick-head > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 0.5rem 0.35rem;
+  border-right: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.person-pick-head > span:last-child {
+  border-right: none;
+}
+
 .person-pick-head--inset {
-  grid-template-columns: 1.4rem minmax(5.5rem, 1.3fr) minmax(6.5rem, 1.4fr) minmax(4.5rem, 0.9fr);
+  grid-template-columns: 1.6rem 21% 38% 38%;
   border-radius: 10px 10px 0 0;
   margin-bottom: 0.35rem;
+  overflow: hidden;
 }
 
 .person-pick-list {
@@ -3079,23 +3101,20 @@ html[data-theme='light'] .traffic-expense-grid tbody tr:hover td {
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   background: var(--bg);
+  width: 100%;
 }
 
 .person-pick-row {
-  display: grid;
-  grid-template-columns: minmax(5.5rem, 1.3fr) minmax(6.5rem, 1.4fr) minmax(4.5rem, 0.9fr);
-  gap: 0.5rem;
-  width: 100%;
-  box-sizing: border-box;
-  align-items: center;
-  padding: 0.55rem 0.7rem;
+  margin: 0;
+  padding: 0;
   border: 0;
   border-bottom: 1px solid var(--border);
-  background: transparent;
+  background: var(--bg);
   color: var(--text);
-  text-align: left;
+  text-align: center;
   cursor: pointer;
   font: inherit;
+  min-height: 2.55rem;
 }
 
 .person-pick-row:last-child {
@@ -3116,36 +3135,59 @@ html[data-theme='light'] .traffic-expense-grid tbody tr:hover td {
   display: none !important;
 }
 
-.person-pick-name {
-  font-weight: 600;
-  font-size: 0.86rem;
+.person-pick-id,
+.person-pick-name,
+.person-pick-team,
+.person-pick-role {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-width: 0;
+  padding: 0.55rem 0.4rem;
+  border-right: 1px solid var(--border);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 0.8rem;
+  line-height: 1.25;
 }
 
-.person-pick-role,
-.person-pick-id {
-  font-size: 0.74rem;
+.person-pick-id:last-child,
+.person-pick-name:last-child,
+.person-pick-team:last-child,
+.person-pick-role:last-child {
+  border-right: none;
+}
+
+.person-pick-name {
+  font-weight: 600;
+  font-size: 0.84rem;
+  color: var(--text);
+}
+
+.person-pick-id,
+.person-pick-team,
+.person-pick-role {
   color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 0.76rem;
 }
 
 .person-pick-id {
   font-variant-numeric: tabular-nums;
+  font-weight: 600;
 }
 
 .person-pick-row--check {
-  grid-template-columns: 1.4rem minmax(5.5rem, 1.3fr) minmax(6.5rem, 1.4fr) minmax(4.5rem, 0.9fr);
-  cursor: pointer;
+  grid-template-columns: 1.6rem 21% 38% 38% !important;
 }
 
 .person-pick-row--check input[type="checkbox"] {
-  margin: 0;
+  margin: 0 auto;
   width: 1rem;
   height: 1rem;
+  justify-self: center;
+  align-self: center;
 }
 
 .check-list-section-body .person-pick-row--check {
@@ -3155,4 +3197,10 @@ html[data-theme='light'] .traffic-expense-grid tbody tr:hover td {
 .check-list .newchat-mem-label.person-pick-row,
 .check-list .invite-mem-label.person-pick-row {
   margin: 0;
+  width: 100%;
 }
+
+.check-list label.person-pick-row {
+  display: grid !important;
+}
+

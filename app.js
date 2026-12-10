@@ -1024,13 +1024,25 @@
     return '@' + String(u.loginId || '');
   }
 
+  function personTeamOnlyLabel(u) {
+    if (!u) return '—';
+    if (u.role === 'interviewer') return teamLabel(u.team) || '팀 미지정';
+    return ROLES[u.role] ? ROLES[u.role].label : '—';
+  }
+
+  function personPickCellsHtml(u) {
+    return (
+      `<span class="person-pick-id">${escapeHtml(personLoginDisplay(u))}</span>` +
+      `<span class="person-pick-name">${escapeHtml(u.name || '')}</span>` +
+      `<span class="person-pick-team">${escapeHtml(personTeamOnlyLabel(u))}</span>`
+    );
+  }
+
   function personPickRowHtml(u, { selected, mode } = {}) {
     const sel = selected ? ' person-pick-row--selected' : '';
     const modeCls = mode === 'check' ? ' person-pick-row--check' : '';
     return `<button type="button" class="person-pick-row${sel}${modeCls}" role="option" data-person-id="${escapeHtml(u.id)}" aria-selected="${selected ? 'true' : 'false'}">
-      <span class="person-pick-name">${escapeHtml(u.name || '')}</span>
-      <span class="person-pick-role">${escapeHtml(personRoleTeamLabel(u))}</span>
-      <span class="person-pick-id">${escapeHtml(personLoginDisplay(u))}</span>
+      ${personPickCellsHtml(u)}
     </button>`;
   }
 
@@ -5296,9 +5308,7 @@
   function newChatMemberRowHtml(u) {
     return `<label class="newchat-mem-label person-pick-row person-pick-row--check" data-mem-id="${u.id}">
       <input type="checkbox" value="${u.id}" />
-      <span class="person-pick-name">${escapeHtml(u.name || '')}</span>
-      <span class="person-pick-role">${escapeHtml(personRoleTeamLabel(u))}</span>
-      <span class="person-pick-id">${escapeHtml(personLoginDisplay(u))}</span>
+      ${personPickCellsHtml(u)}
     </label>`;
   }
 
@@ -5458,9 +5468,9 @@
               <input type="hidden" id="dm-select" value="" />
               <div class="person-pick" style="margin-top:0.35rem">
                 <div class="person-pick-head" aria-hidden="true">
-                  <span>이름</span>
-                  <span>역할 · 팀</span>
                   <span>아이디</span>
+                  <span>이름</span>
+                  <span>팀</span>
                 </div>
                 <div class="person-pick-list" id="dm-pick-list" role="listbox" aria-label="1:1 상대 목록">
                   ${others.map((u) => personPickRowHtml(u, { selected: false })).join('')}
@@ -5493,7 +5503,7 @@
               <input type="search" id="newchat-search-group" placeholder="이름·아이디로 멤버 검색" autocomplete="off" style="margin-bottom:0.45rem" />
               <div class="newchat-member-scroll">
               <div class="person-pick-head person-pick-head--inset" aria-hidden="true">
-                <span></span><span>이름</span><span>역할 · 팀</span><span>아이디</span>
+                <span></span><span>아이디</span><span>이름</span><span>팀</span>
               </div>
               <div class="check-list" id="grp-members">
                 ${groupNewChatMembersChecklistHtml(others)}
@@ -6337,9 +6347,7 @@
                   (u) => `
                 <label class="invite-mem-label person-pick-row person-pick-row--check" data-invite-id="${u.id}">
                   <input type="checkbox" value="${u.id}" />
-                  <span class="person-pick-name">${escapeHtml(u.name || '')}</span>
-                  <span class="person-pick-role">${escapeHtml(personRoleTeamLabel(u))}</span>
-                  <span class="person-pick-id">${escapeHtml(personLoginDisplay(u))}</span>
+                  ${personPickCellsHtml(u)}
                 </label>
               `
                 )
