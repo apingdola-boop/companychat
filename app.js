@@ -4543,7 +4543,7 @@
         <td class="devbulk-cell-name">
           <button type="button" class="btn btn-ghost devbulk-row-remove" data-devbulk-remove="${escapeHtml(
             u.id
-          )}" title="이 면접원만 작업 표에서 빼기">이 사람만 빼기</button>
+          )}" title="이 면접원만 작업 표에서 제외하기">이 사람만 제외하기</button>
           <div class="devbulk-name">${escapeHtml(u.name)}</div>
           <div class="devbulk-cell-team caption">${escapeHtml(teamCap)}</div>
         </td>
