@@ -2755,6 +2755,49 @@
     a.remove();
   }
 
+  /** 채팅 사진: 클릭은 확대 보기만, 저장은 「다운로드」버튼 */
+  function openChatImageViewer(dataUrl, filenameStem) {
+    if (!dataUrl || !String(dataUrl).startsWith('data:image/')) return;
+    document.getElementById('chat-image-viewer')?.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'chat-image-viewer';
+    overlay.className = 'chat-image-viewer';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', '사진 보기');
+    overlay.innerHTML = `
+      <button type="button" class="chat-image-viewer-backdrop" data-chat-img-close aria-label="닫기"></button>
+      <div class="chat-image-viewer-panel">
+        <img class="chat-image-viewer-img" alt="채팅 사진" />
+        <div class="chat-image-viewer-actions">
+          <button type="button" class="btn btn-primary" data-chat-img-download>다운로드</button>
+          <button type="button" class="btn btn-secondary" data-chat-img-close>닫기</button>
+        </div>
+      </div>
+    `;
+    const imgEl = overlay.querySelector('.chat-image-viewer-img');
+    if (imgEl) imgEl.src = dataUrl;
+    const close = () => {
+      overlay.remove();
+      document.removeEventListener('keydown', onKey);
+    };
+    const onKey = (ev) => {
+      if (ev.key === 'Escape') close();
+    };
+    overlay.addEventListener('click', (ev) => {
+      if (ev.target.closest('[data-chat-img-close]')) {
+        close();
+        return;
+      }
+      if (ev.target.closest('[data-chat-img-download]')) {
+        downloadImageDataUrlAsFile(dataUrl, filenameStem || `채팅-${Date.now()}`);
+        showToast('사진을 저장했습니다.');
+      }
+    });
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(overlay);
+  }
+
   function triggerDevBulkImageDownload(ivId, dataUrl, displayName) {
     const safe =
       String(displayName || '면접원')
@@ -6844,7 +6887,7 @@
             : '';
         const imgHtml =
           m.image && String(m.image).startsWith('data:image/')
-            ? `<img class="chat-img" src="${escapeDataUrlForAttr(m.image)}" alt="" title="사진을 누르면 기기에 저장됩니다" />`
+            ? `<img class="chat-img" src="${escapeDataUrlForAttr(m.image)}" alt="" title="사진을 누르면 크게 봅니다" />`
             : '';
         const videoHtml =
           m.video && String(m.video).startsWith('data:video/')
@@ -7174,9 +7217,10 @@
       const src = img.getAttribute('src') || '';
       if (!src.startsWith('data:image/')) return;
       ev.preventDefault();
+      ev.stopPropagation();
       const room = state.rooms.find((r) => r.id === view.roomId);
       const roomBit = room ? roomDisplayTitlePlain(room) : '채팅';
-      downloadImageDataUrlAsFile(src, `채팅-${roomBit}-${Date.now()}`);
+      openChatImageViewer(src, `채팅-${roomBit}-${Date.now()}`);
     });
 
     list?.addEventListener('dblclick', (ev) => {
