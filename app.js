@@ -3274,7 +3274,7 @@
       ? `<button type="button" class="tab ${view.tab === 'feedback' ? 'active' : ''}" data-tab="feedback">질문 / 의견</button>`
       : '';
     const tabDevBulkBtn = showAccTab
-      ? `<button type="button" class="tab ${view.tab === 'devbulk' ? 'active' : ''}" data-tab="devbulk">개인/단체 전송</button>`
+      ? `<button type="button" class="tab ${view.tab === 'devbulk' ? 'active' : ''}" data-tab="devbulk">전송</button>`
       : '';
     const showTrafficToolTab = me.role === 'supervisor' || me.role === 'interviewer';
     const tabTrafficBtn =
@@ -4429,7 +4429,7 @@
     const allIv = state.accounts.filter((u) => u.role === 'interviewer');
     if (!allIv.length) {
       return `<div class="devbulk-tab feedback-tab">
-        <h2 class="feedback-heading">개인/단체 전송</h2>
+        <h2 class="feedback-heading">전송</h2>
         <p class="hint" style="padding:1rem 0">등록된 면접원이 없습니다. 계정 탭에서 먼저 등록해 주세요.</p>
       </div>`;
     }
@@ -4487,7 +4487,7 @@
         </div>`;
     return `
       <div class="devbulk-tab feedback-tab">
-        <h2 class="feedback-heading">개인/단체 전송</h2>
+        <h2 class="feedback-heading">전송</h2>
         <p class="caption"><strong>검색해서 면접원을 골라 추가</strong>하면 아래 작업 표에만 모입니다. 표에서 행마다 문구·사진을 다르게 넣고「한꺼번에 전송」하면 각자 1:1 채팅으로 갑니다.</p>
         <section class="devbulk-pick-panel" aria-label="면접원 검색 및 추가">
           <div class="field devbulk-search-field">
