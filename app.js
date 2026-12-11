@@ -944,12 +944,16 @@
     return key && TEAMS[key] ? TEAMS[key] : '';
   }
 
-  function accountMatchesSearch(u, rawQuery) {
+  function normalizeAccountSearchNeedle(rawQuery) {
     let needle = String(rawQuery || '')
       .trim()
       .toLowerCase();
-    if (!needle) return true;
     if (needle.startsWith('@')) needle = needle.slice(1);
+    return needle;
+  }
+
+  function accountMatchesSearch(u, rawQuery) {
+    const needle = normalizeAccountSearchNeedle(rawQuery);
     if (!needle) return true;
     if (String(u.loginId || '')
       .toLowerCase()
@@ -963,6 +967,103 @@
     const tl = teamLabel(u.team);
     if (tl && tl.toLowerCase().includes(needle)) return true;
     return false;
+  }
+
+  function projectCatalogMatchesNeedle(p, needle) {
+    if (!p || !needle) return false;
+    return (
+      String(p.number || '')
+        .toLowerCase()
+        .includes(needle) ||
+      String(p.name || '')
+        .toLowerCase()
+        .includes(needle)
+    );
+  }
+
+  /** 프로젝트 번호·이름·단체방 이름으로 매칭되는 방의 면접원 id */
+  function interviewerIdsMatchingProjectQuery(rawQuery) {
+    const needle = normalizeAccountSearchNeedle(rawQuery);
+    const ids = new Set();
+    if (!needle) return ids;
+    const matchedNums = new Set();
+    if (Array.isArray(state.projects)) {
+      for (const p of state.projects) {
+        if (projectCatalogMatchesNeedle(p, needle)) matchedNums.add(String(p.number));
+      }
+    }
+    for (const r of state.rooms || []) {
+      if (!r || r.type !== 'group' || r.isAnnounceFeed) continue;
+      const pn = String(r.projectNumber || '').trim();
+      const rn = String(r.name || '')
+        .trim()
+        .toLowerCase();
+      const hit =
+        (pn && (matchedNums.has(pn) || pn.toLowerCase().includes(needle))) || (rn && rn.includes(needle));
+      if (!hit) continue;
+      for (const mid of r.memberIds || []) {
+        const a = state.accounts.find((x) => x.id === mid);
+        if (a && a.role === 'interviewer') ids.add(a.id);
+      }
+    }
+    return ids;
+  }
+
+  /** 검색용 프로젝트 후보(카탈로그 + 단체방). 클릭 시 해당 면접원 일괄 추가 */
+  function listDevBulkProjectHits(rawQuery) {
+    const needle = normalizeAccountSearchNeedle(rawQuery);
+    if (!needle) return [];
+    const byKey = new Map();
+    const addHit = (key, number, name, memberIds) => {
+      if (!key || byKey.has(key)) return;
+      const uniq = [];
+      const seen = new Set();
+      for (const id of memberIds || []) {
+        if (!id || seen.has(id)) continue;
+        if (!state.accounts.some((a) => a.id === id && a.role === 'interviewer')) continue;
+        seen.add(id);
+        uniq.push(id);
+      }
+      byKey.set(key, { key, number: number || '', name: name || '', memberIds: uniq });
+    };
+
+    if (Array.isArray(state.projects)) {
+      for (const p of state.projects) {
+        if (!projectCatalogMatchesNeedle(p, needle)) continue;
+        const pn = String(p.number || '').trim();
+        if (!pn) continue;
+        const memberIds = [];
+        for (const r of state.rooms || []) {
+          if (!r || r.type !== 'group' || r.isAnnounceFeed) continue;
+          if (String(r.projectNumber || '').trim() !== pn) continue;
+          for (const mid of r.memberIds || []) memberIds.push(mid);
+        }
+        addHit('pn:' + pn, pn, p.name || '', memberIds);
+      }
+    }
+
+    for (const r of state.rooms || []) {
+      if (!r || r.type !== 'group' || r.isAnnounceFeed) continue;
+      const pn = String(r.projectNumber || '').trim();
+      const rn = String(r.name || '').trim();
+      const hit =
+        (pn && pn.toLowerCase().includes(needle)) || (rn && rn.toLowerCase().includes(needle));
+      if (!hit) continue;
+      const key = pn ? 'pn:' + pn : 'room:' + r.id;
+      if (byKey.has(key)) {
+        const cur = byKey.get(key);
+        for (const mid of r.memberIds || []) {
+          if (state.accounts.some((a) => a.id === mid && a.role === 'interviewer') && !cur.memberIds.includes(mid)) {
+            cur.memberIds.push(mid);
+          }
+        }
+        if (!cur.name && rn) cur.name = rn;
+        continue;
+      }
+      addHit(key, pn, rn, r.memberIds || []);
+    }
+
+    return Array.from(byKey.values()).slice(0, 30);
   }
 
   /** 「계정」탭·등록/추가/엑셀 업로드: 연구원·슈퍼바이저만. (면접원은 계정을 직접 등록하지 않음) */
@@ -4429,7 +4530,7 @@
     const allIv = state.accounts.filter((u) => u.role === 'interviewer');
     if (!allIv.length) {
       return `<div class="devbulk-tab feedback-tab">
-        <h2 class="feedback-heading">전송</h2>
+        <h2 class="feedback-heading">개인 및 단체 전송</h2>
         <p class="hint" style="padding:1rem 0">등록된 면접원이 없습니다. 계정 탭에서 먼저 등록해 주세요.</p>
       </div>`;
     }
@@ -4464,7 +4565,7 @@
     let tbodyInner = '';
     const picked = view.devBulkSelectedIds.map((id) => userByIdLocal(id)).filter(Boolean);
     if (!picked.length) {
-      tbodyInner = `<tr><td colspan="3" class="devbulk-empty-hint"><p class="hint" style="margin:0">위에서 이름·아이디로 검색해 면접원을 추가하세요. 추가한 사람만 이 표에 모입니다.</p></td></tr>`;
+      tbodyInner = `<tr><td colspan="3" class="devbulk-empty-hint"><p class="hint" style="margin:0">위에서 이름·아이디·프로젝트명으로 검색해 면접원을 추가하세요. 추가한 사람만 이 표에 모입니다.</p></td></tr>`;
     } else {
       tbodyInner = picked.map(rowHtml).join('');
     }
@@ -4487,12 +4588,12 @@
         </div>`;
     return `
       <div class="devbulk-tab feedback-tab">
-        <h2 class="feedback-heading">전송</h2>
-        <p class="caption"><strong>검색해서 면접원을 골라 추가</strong>하면 아래 작업 표에만 모입니다. 표에서 행마다 문구·사진을 다르게 넣고「한꺼번에 전송」하면 각자 1:1 채팅으로 갑니다.</p>
+        <h2 class="feedback-heading">개인 및 단체 전송</h2>
+        <p class="caption"><strong>이름·아이디·팀·프로젝트명으로 검색</strong>해 면접원을 고르거나, 프로젝트 결과를 누르면 그 단체방 면접원이 작업 표에 모입니다. 표에서 행마다 문구·사진을 다르게 넣고「한꺼번에 전송」하면 각자 1:1 채팅으로 갑니다.</p>
         <section class="devbulk-pick-panel" aria-label="면접원 검색 및 추가">
           <div class="field devbulk-search-field">
-            <label for="devbulk-search">면접원 검색 <span class="caption">(이름·@아이디·팀명)</span></label>
-            <input type="search" id="devbulk-search" autocomplete="off" placeholder="예: 최면접, @id, 부산팀" value="${escapeHtml(view.devBulkSearchDraft || '')}" />
+            <label for="devbulk-search">면접원·프로젝트 검색 <span class="caption">(이름·@아이디·팀명·프로젝트명)</span></label>
+            <input type="search" id="devbulk-search" autocomplete="off" placeholder="예: 최면접, @id, 부산팀, 프로젝트명" value="${escapeHtml(view.devBulkSearchDraft || '')}" />
           </div>
           <div id="devbulk-search-results" class="devbulk-search-results" role="listbox" aria-label="검색 결과"></div>
           <div class="devbulk-pick-actions">
@@ -4527,22 +4628,47 @@
       box.innerHTML = '';
       return;
     }
-    const sel = new Set(view.devBulkSelectedIds);
-    let ivs = state.accounts.filter((u) => u.role === 'interviewer' && accountMatchesSearch(u, q) && !sel.has(u.id));
-    if (!ivs.length) {
-      box.innerHTML =
-        '<p class="hint devbulk-search-empty" style="margin:0.35rem 0">일치하는 면접원이 없거나 이미 작업 목록에 있습니다.</p>';
-      return;
-    }
-    const btns = ivs
-      .map(
+    const paint = () => {
+      if (!document.getElementById('devbulk-search-results')) return;
+      const sel = new Set(view.devBulkSelectedIds);
+      const projectHits = listDevBulkProjectHits(q);
+      const byProject = interviewerIdsMatchingProjectQuery(q);
+      const ivs = state.accounts.filter(
         (u) =>
-          `<button type="button" class="devbulk-search-pick" role="option" data-devbulk-pick="${escapeHtml(u.id)}"><strong>${escapeHtml(
-            u.name
-          )}</strong><span class="caption"> · ${escapeHtml(teamLabel(u.team) || '팀 미지정')} · @${escapeHtml(u.loginId)}</span></button>`
-      )
-      .join('');
-    box.innerHTML = btns;
+          u.role === 'interviewer' &&
+          !sel.has(u.id) &&
+          (accountMatchesSearch(u, q) || byProject.has(u.id))
+      );
+      const projBtns = projectHits
+        .map((p) => {
+          const label = (p.number ? p.number + ' · ' : '') + (p.name || '프로젝트');
+          const nNew = p.memberIds.filter((id) => !sel.has(id)).length;
+          return `<button type="button" class="devbulk-search-pick devbulk-search-pick--project" role="option" data-devbulk-pick-project="${escapeHtml(
+            p.key
+          )}"><strong>프로젝트</strong><span class="caption"> · ${escapeHtml(label)} · ${p.memberIds.length}명 중 ${nNew}명 추가</span></button>`;
+        })
+        .join('');
+      const personBtns = ivs
+        .map(
+          (u) =>
+            `<button type="button" class="devbulk-search-pick" role="option" data-devbulk-pick="${escapeHtml(u.id)}"><strong>${escapeHtml(
+              u.name
+            )}</strong><span class="caption"> · ${escapeHtml(teamLabel(u.team) || '팀 미지정')} · @${escapeHtml(u.loginId)}</span></button>`
+        )
+        .join('');
+      if (!projBtns && !personBtns) {
+        box.innerHTML =
+          '<p class="hint devbulk-search-empty" style="margin:0.35rem 0">일치하는 면접원·프로젝트가 없거나 이미 작업 목록에 있습니다.</p>';
+        return;
+      }
+      box.innerHTML = projBtns + personBtns;
+    };
+    paint();
+    if (!Array.isArray(state.projects) || !state.projects.length) {
+      ensureProjectsCatalogLoaded().then((ok) => {
+        if (ok) paint();
+      });
+    }
   }
 
   function accountsAdminHTML() {
@@ -4755,6 +4881,28 @@
       document.getElementById('devbulk-search-results')?.addEventListener('click', (ev) => {
         const pick = ev.target.closest('.devbulk-search-pick');
         if (!pick) return;
+        const projectKey = pick.getAttribute('data-devbulk-pick-project');
+        if (projectKey) {
+          const q = ((searchInp && searchInp.value) || view.devBulkSearchDraft || '').trim();
+          const hit = listDevBulkProjectHits(q).find((p) => p.key === projectKey);
+          if (!hit) return;
+          if (!hit.memberIds.length) {
+            showToast('이 프로젝트 단체방에 등록된 면접원이 없습니다.');
+            return;
+          }
+          const set = new Set(view.devBulkSelectedIds);
+          let added = 0;
+          for (const id of hit.memberIds) {
+            if (set.has(id)) continue;
+            set.add(id);
+            added += 1;
+          }
+          view.devBulkSelectedIds = Array.from(set);
+          showToast(added ? `프로젝트 면접원 ${added}명을 추가했습니다.` : '이미 작업 목록에 있는 면접원입니다.');
+          render();
+          requestAnimationFrame(() => devBulkRefreshSearchResults());
+          return;
+        }
         const id = pick.getAttribute('data-devbulk-pick');
         if (!id) return;
         if (!state.accounts.some((a) => a.id === id && a.role === 'interviewer')) return;

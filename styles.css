@@ -2473,6 +2473,11 @@ h1 {
   opacity: 0.92;
 }
 
+.devbulk-search-pick--project {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface2));
+}
+
 .devbulk-search-pick .caption {
   display: block;
   margin-top: 0.15rem;
