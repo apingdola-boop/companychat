@@ -6699,13 +6699,43 @@
       .join('');
   }
 
+  /** flex 레이아웃(height:0) 직후에는 scrollHeight가 아직 안 잡혀 맨 위에 머무는 경우가 있어, 레이아웃 이후에도 재적용 */
+  function scrollChatToLatest(opts) {
+    const settle = !opts || opts.settle !== false;
+    const list = document.getElementById('msg-list');
+    if (!list) return;
+    const apply = () => {
+      const el = document.getElementById('msg-list');
+      if (!el || el !== list) return;
+      el.scrollTop = el.scrollHeight;
+      const last = el.lastElementChild;
+      if (last && typeof last.scrollIntoView === 'function') {
+        try {
+          last.scrollIntoView({ block: 'end', inline: 'nearest', behavior: 'instant' });
+        } catch (_) {
+          last.scrollIntoView(false);
+        }
+      }
+      el.scrollTop = el.scrollHeight;
+    };
+    apply();
+    if (!settle) return;
+    requestAnimationFrame(() => {
+      apply();
+      requestAnimationFrame(apply);
+    });
+    setTimeout(apply, 0);
+    setTimeout(apply, 80);
+    setTimeout(apply, 200);
+  }
+
   function flushChatInboxFromState() {
     if (view.screen !== 'chat' || !view.roomId || !state.me) return;
     const room = state.rooms.find((r) => r.id === view.roomId);
     const list = document.getElementById('msg-list');
     if (!room || !list) return;
     list.innerHTML = chatBubbleRowsHtml(room.id);
-    list.scrollTop = list.scrollHeight;
+    scrollChatToLatest();
   }
 
   /** 실시간 동기화 시 채팅 textarea 를 건드리지 않고 말풍선만 갱신 (한글 IME·전송 직후 목록 유실 방지) */
@@ -6886,7 +6916,24 @@
     if (state.me && view.roomId) markRoomAsRead(state.me.id, view.roomId);
 
     const list = document.getElementById('msg-list');
-    if (list) list.scrollTop = list.scrollHeight;
+    scrollChatToLatest();
+    /* 이미지·폰트 등으로 높이가 늘어나도 방 진입 직후엔 최신으로 유지 (사용자가 위로 스크롤하면 중단) */
+    if (list && typeof ResizeObserver !== 'undefined') {
+      let stickBottom = true;
+      const onScroll = () => {
+        const gap = list.scrollHeight - list.scrollTop - list.clientHeight;
+        if (gap > 100) stickBottom = false;
+      };
+      list.addEventListener('scroll', onScroll, { passive: true });
+      const ro = new ResizeObserver(() => {
+        if (stickBottom) scrollChatToLatest({ settle: false });
+      });
+      ro.observe(list);
+      setTimeout(() => {
+        ro.disconnect();
+        list.removeEventListener('scroll', onScroll);
+      }, 600);
+    }
 
     list?.addEventListener('click', (ev) => {
       const act = ev.target.closest('.msg-action-btn');
