@@ -4544,11 +4544,13 @@
           <button type="button" class="btn btn-ghost devbulk-row-remove" data-devbulk-remove="${escapeHtml(
             u.id
           )}" title="이 면접원만 작업 표에서 제외하기">제외하기</button>
-          <div class="devbulk-name">${escapeHtml(u.name)}</div>
-          <div class="devbulk-cell-team caption">${escapeHtml(teamCap)}</div>
+          <div class="devbulk-name-block">
+            <div class="devbulk-name">${escapeHtml(u.name)}</div>
+            <div class="devbulk-cell-team caption">${escapeHtml(teamCap)}</div>
+          </div>
         </td>
         <td class="devbulk-cell-msg">
-          <textarea class="devbulk-textarea" rows="2" data-devbulk-ta="${escapeHtml(
+          <textarea class="devbulk-textarea" rows="1" data-devbulk-ta="${escapeHtml(
             u.id
           )}" placeholder="이 면접원에게 보낼 문구"></textarea>
         </td>

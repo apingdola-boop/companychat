@@ -2515,11 +2515,13 @@ h1 {
 }
 
 .devbulk-row-remove {
-  display: inline-block;
-  padding: 0.15rem 0.4rem !important;
-  font-size: 0.68rem !important;
-  margin-bottom: 0.35rem;
+  display: block;
+  padding: 0.2rem 0 !important;
+  font-size: 0.78rem !important;
+  line-height: 1.35 !important;
+  margin: 0 0 0.35rem !important;
   width: auto !important;
+  text-align: left !important;
 }
 
 .devbulk-list--table {
@@ -2537,17 +2539,19 @@ h1 {
 
 .devbulk-grid {
   width: 100%;
-  min-width: 300px;
+  min-width: 34rem;
   border-collapse: collapse;
   table-layout: fixed;
-  font-size: 0.8rem;
+  font-size: 0.9rem;
+  line-height: 1.45;
 }
 
 .devbulk-grid th,
 .devbulk-grid td {
   border: 1px solid var(--border);
-  padding: 0.4rem 0.35rem;
-  vertical-align: top;
+  padding: 0.55rem 0.5rem;
+  vertical-align: middle;
+  text-align: left;
 }
 
 .devbulk-grid thead th {
@@ -2555,8 +2559,9 @@ h1 {
   color: var(--text);
   font-weight: 700;
   text-align: left;
-  font-size: 0.76rem;
-  padding: 0.5rem 0.4rem;
+  font-size: 0.86rem;
+  line-height: 1.4;
+  padding: 0.6rem 0.5rem;
 }
 
 html[data-theme='light'] .devbulk-grid thead th {
@@ -2564,58 +2569,103 @@ html[data-theme='light'] .devbulk-grid thead th {
 }
 
 .devbulk-col-name {
-  width: 30%;
+  width: 7.25rem;
 }
 
 .devbulk-col-msg {
-  width: 40%;
+  width: auto;
 }
 
 .devbulk-col-photo {
-  width: 30%;
+  width: 5.75rem;
+}
+
+.devbulk-cell-name {
+  text-align: left;
+}
+
+.devbulk-name-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  text-align: left;
 }
 
 .devbulk-cell-team {
-  margin-top: 0.1rem !important;
-  line-height: 1.3;
+  margin: 0 !important;
+  line-height: 1.4;
+  font-size: 0.8rem;
+  text-align: left;
 }
 
 .devbulk-name {
-  font-weight: 600;
-  font-size: 0.88rem;
+  font-weight: 700;
+  font-size: 0.98rem;
+  line-height: 1.35;
+  text-align: left;
+  width: 100%;
 }
 
 .devbulk-cell-msg .devbulk-textarea {
   display: block;
   width: 100%;
-  min-height: 52px;
+  min-width: 14rem;
+  min-height: 2.6rem;
   max-height: 160px;
   box-sizing: border-box;
   margin: 0;
   font-size: 16px;
+  line-height: 1.45;
   resize: vertical;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
-  padding: 0.45rem 0.5rem;
+  padding: 0.55rem 0.65rem;
+  white-space: nowrap;
+  overflow-x: auto;
   -webkit-text-fill-color: var(--text);
 }
 
+.devbulk-cell-msg .devbulk-textarea:focus,
+.devbulk-cell-msg .devbulk-textarea:not(:placeholder-shown) {
+  white-space: pre-wrap;
+  overflow-x: hidden;
+}
+
+.devbulk-cell-photo {
+  text-align: center;
+  vertical-align: middle;
+}
+
 .devbulk-cell-photo .devbulk-img-pick--cell {
-  margin-top: 0.35rem;
-  font-size: 0.72rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0.45rem 0.55rem;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface2));
+  font-size: 0.92rem;
+  line-height: 1.35;
+  font-weight: 700;
 }
 
 .devbulk-cell-photo .devbulk-img-hint {
   display: block;
-  margin-top: 0.25rem !important;
+  margin-top: 0.3rem !important;
   min-width: 0;
   flex: none;
+  font-size: 0.78rem;
+  line-height: 1.35;
 }
 
 .devbulk-cell-photo .devbulk-preview {
   margin-top: 0;
+  margin-bottom: 0.35rem;
 }
 
 .devbulk-send-btn {
