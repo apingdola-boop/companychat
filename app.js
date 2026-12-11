@@ -2429,6 +2429,32 @@
     return true;
   }
 
+  /** 일반 텍스트 구간의 한국 전화(010·지역번호 등)를 tel: 링크로 */
+  function formatPlainChatTextWithPhones(text) {
+    const s = String(text || '');
+    if (!s) return '';
+    // 01x / 02 / 0xx 지역·인터넷전화 등, 하이픈·공백·점 허용
+    const phoneRe = /(^|[^0-9])(0(?:2|[1-9]\d))([-. ]?)(\d{3,4})([-. ]?)(\d{4})(?![0-9])/g;
+    let out = '';
+    let last = 0;
+    let m;
+    while ((m = phoneRe.exec(s))) {
+      const prefix = m[1] || '';
+      const display = m[2] + m[3] + m[4] + m[5] + m[6];
+      const start = m.index + prefix.length;
+      out += escapeHtml(s.slice(last, start)).replace(/\n/g, '<br/>');
+      const digits = display.replace(/\D/g, '');
+      if (digits.length >= 9 && digits.length <= 11) {
+        out += `<a class="chat-link chat-link--tel" href="tel:${escapeHtml(digits)}">${escapeHtml(display)}</a>`;
+      } else {
+        out += escapeHtml(display);
+      }
+      last = start + display.length;
+    }
+    out += escapeHtml(s.slice(last)).replace(/\n/g, '<br/>');
+    return out;
+  }
+
   function formatChatTextHtml(raw) {
     const s = String(raw || '');
     if (!s) return '';
@@ -2437,7 +2463,7 @@
     let last = 0;
     let m;
     while ((m = re.exec(s))) {
-      out += escapeHtml(s.slice(last, m.index)).replace(/\n/g, '<br/>');
+      out += formatPlainChatTextWithPhones(s.slice(last, m.index));
       let url = m[0];
       let trail = '';
       const trim = url.match(/^(.*?)([)\],.]+)$/);
@@ -2453,14 +2479,14 @@
       } else if (/^https?:\/\//i.test(norm)) {
         out += `<a class="chat-link" href="${escapeHtml(norm)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>`;
       } else {
-        out += escapeHtml(m[0]);
+        out += formatPlainChatTextWithPhones(m[0]);
         last = m.index + m[0].length;
         continue;
       }
       out += escapeHtml(trail);
       last = m.index + m[0].length;
     }
-    out += escapeHtml(s.slice(last)).replace(/\n/g, '<br/>');
+    out += formatPlainChatTextWithPhones(s.slice(last));
     return out;
   }
 
