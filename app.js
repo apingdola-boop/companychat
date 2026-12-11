@@ -6726,6 +6726,264 @@
     return canPostRoomModeration();
   }
 
+  function canEditChatMessage(msg) {
+    if (!state.me || !msg || msg.deleted) return false;
+    if (msg.isAbsenceAutoReply || msg.isZoomInvite) return false;
+    return msg.senderId === state.me.id;
+  }
+
+  function canShareChatMessage(msg) {
+    if (!state.me || !msg || msg.deleted) return false;
+    if (msg.isAbsenceAutoReply) return false;
+    return !!(
+      String(msg.text || '').trim() ||
+      msg.image ||
+      msg.video ||
+      msg.audio ||
+      msg.file ||
+      msg.zoomUrl ||
+      msg.isZoomInvite
+    );
+  }
+
+  function messagePreviewLabel(msg) {
+    if (!msg || msg.deleted) return '(삭제된 대화)';
+    if (msg.text && String(msg.text).trim()) return String(msg.text).slice(0, 80);
+    if (msg.image) return '(사진)';
+    if (msg.video) return '(동영상)';
+    if (msg.audio) return '(음성)';
+    if (msg.file) return msg.fileName ? `(파일) ${msg.fileName}` : '(파일)';
+    if (msg.isZoomInvite || msg.zoomUrl) return '📹 Zoom 회의';
+    return '(메시지)';
+  }
+
+  function updateRoomLastPreviewFromMessages(roomId) {
+    const room = state.rooms.find((r) => r.id === roomId);
+    if (!room) return;
+    const msgs = state.messages[roomId] || [];
+    const last = [...msgs].reverse().find((m) => m && !m.deleted);
+    room.lastPreview = last ? messagePreviewLabel(last) : '(삭제된 대화)';
+    room.updatedAt = Date.now();
+  }
+
+  function editChatMessageText(roomId, msgId, newText) {
+    const msgs = state.messages[roomId];
+    if (!Array.isArray(msgs)) return false;
+    const msg = msgs.find((m) => m && String(m.id) === String(msgId));
+    if (!msg || !canEditChatMessage(msg)) return false;
+    const next = String(newText || '').trim();
+    const hasMedia = !!(msg.image || msg.video || msg.audio || msg.file);
+    if (!next && !hasMedia) {
+      showToast('메시지를 비울 수 없습니다. 삭제하려면 삭제를 이용해 주세요.');
+      return false;
+    }
+    msg.text = next || (msg.image ? '(사진)' : msg.video ? '(동영상)' : msg.audio ? '(음성)' : msg.file ? '(파일)' : '');
+    msg.edited = true;
+    msg.editedAt = Date.now();
+    updateRoomLastPreviewFromMessages(roomId);
+    saveState();
+    return true;
+  }
+
+  function openMessageEditModal(roomId, msgId) {
+    const msgs = state.messages[roomId] || [];
+    const msg = msgs.find((m) => m && String(m.id) === String(msgId));
+    if (!msg || !canEditChatMessage(msg)) return;
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay centered';
+    overlay.innerHTML = `
+      <div class="modal centered-box" style="max-width:420px">
+        <div class="modal-head">메시지 수정</div>
+        <div class="modal-body">
+          <label for="msg-edit-text" class="caption">내용</label>
+          <textarea id="msg-edit-text" rows="5" style="width:100%;box-sizing:border-box;margin-top:0.35rem" placeholder="메시지 내용"></textarea>
+          <div style="display:flex;gap:0.5rem;margin-top:0.85rem;flex-wrap:wrap">
+            <button type="button" class="btn btn-primary" id="msg-edit-save" style="flex:1">저장</button>
+            <button type="button" class="btn btn-secondary" id="msg-edit-cancel" style="flex:1">취소</button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    const close = () => {
+      overlay.remove();
+      view.modal = null;
+    };
+    view.modal = 'msg-edit';
+    const ta = overlay.querySelector('#msg-edit-text');
+    if (ta) ta.value = String(msg.text || '');
+    setTimeout(() => {
+      try {
+        ta?.focus();
+        ta?.setSelectionRange(ta.value.length, ta.value.length);
+      } catch (_) {}
+    }, 30);
+    overlay.querySelector('#msg-edit-cancel')?.addEventListener('click', close);
+    overlay.querySelector('#msg-edit-save')?.addEventListener('click', () => {
+      if (editChatMessageText(roomId, msgId, ta ? ta.value : '')) {
+        close();
+        showToast('메시지를 수정했습니다.');
+        render();
+      }
+    });
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) close();
+    });
+  }
+
+  function shareRecipientAccounts() {
+    return state.accounts
+      .filter(
+        (a) =>
+          a &&
+          a.id !== state.me.id &&
+          (a.role === 'supervisor' || a.role === 'interviewer')
+      )
+      .sort((a, b) => {
+        if (a.role !== b.role) return a.role === 'supervisor' ? -1 : 1;
+        return String(a.name || '').localeCompare(String(b.name || ''), 'ko');
+      });
+  }
+
+  function forwardChatMessageToUserIds(sourceRoomId, msgId, userIds) {
+    const msgs = state.messages[sourceRoomId] || [];
+    const src = msgs.find((m) => m && String(m.id) === String(msgId));
+    if (!src || !canShareChatMessage(src)) return 0;
+    const from = userById(src.senderId);
+    const who = from ? from.name : '알 수 없음';
+    const body = String(src.text || '').trim();
+    const header = `[공유 · ${who}]`;
+    const text = body ? header + '\n' + body : header;
+    const ids = Array.from(new Set((userIds || []).filter(Boolean)));
+    let sent = 0;
+    for (const otherId of ids) {
+      if (otherId === state.me.id) continue;
+      if (!state.accounts.some((a) => a.id === otherId)) continue;
+      const room = ensureDmRoom(otherId);
+      if (!state.messages[room.id]) state.messages[room.id] = [];
+      state.messages[room.id].push({
+        id: uid(),
+        senderId: state.me.id,
+        text,
+        image: src.image || null,
+        video: src.video || null,
+        audio: src.audio || null,
+        file: src.file || null,
+        fileName: src.fileName || null,
+        fileMime: src.fileMime || null,
+        zoomUrl: src.zoomUrl || null,
+        isZoomInvite: !!src.isZoomInvite,
+        forwardedFrom: { roomId: sourceRoomId, msgId: src.id, senderId: src.senderId },
+        ts: Date.now(),
+        isAnnouncement: false,
+      });
+      room.updatedAt = Date.now();
+      room.lastPreview = messagePreviewLabel({
+        text,
+        image: src.image,
+        video: src.video,
+        audio: src.audio,
+        file: src.file,
+        fileName: src.fileName,
+        isZoomInvite: src.isZoomInvite,
+        zoomUrl: src.zoomUrl,
+      }).slice(0, 40);
+      sent += 1;
+    }
+    if (sent) saveState();
+    return sent;
+  }
+
+  function openMessageSharePicker(roomId, msgId) {
+    const msgs = state.messages[roomId] || [];
+    const msg = msgs.find((m) => m && String(m.id) === String(msgId));
+    if (!msg || !canShareChatMessage(msg)) return;
+    const people = shareRecipientAccounts();
+    if (!people.length) {
+      showToast('공유할 슈퍼바이저·면접원 계정이 없습니다.');
+      return;
+    }
+    const sections = [
+      { role: 'supervisor', label: '슈퍼바이저' },
+      { role: 'interviewer', label: '면접원' },
+    ]
+      .map((sec) => {
+        const rows = people.filter((p) => p.role === sec.role);
+        if (!rows.length) return '';
+        return `<div class="msg-share-section"><div class="msg-share-section-title">${escapeHtml(
+          sec.label
+        )}</div>${rows
+          .map((p) => {
+            const meta =
+              p.role === 'interviewer'
+                ? teamLabel(p.team) || '팀 미지정'
+                : ROLES[p.role]
+                  ? ROLES[p.role].label
+                  : '';
+            return `<label class="msg-share-row"><input type="checkbox" data-share-uid="${escapeHtml(
+              p.id
+            )}" /><span class="msg-share-name">${escapeHtml(p.name || '')}</span><span class="caption"> · ${escapeHtml(
+              meta
+            )} · @${escapeHtml(p.loginId || '')}</span></label>`;
+          })
+          .join('')}</div>`;
+      })
+      .join('');
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay centered';
+    overlay.innerHTML = `
+      <div class="modal centered-box msg-share-sheet" style="max-width:420px;max-height:85vh;display:flex;flex-direction:column">
+        <div class="modal-head">공유할 상대 선택</div>
+        <div class="modal-body" style="overflow:auto;flex:1;min-height:0">
+          <p class="caption" style="margin:0 0 0.65rem">선택한 슈퍼바이저·면접원에게 1:1로 이 메시지(링크·파일·사진 포함)를 보냅니다.</p>
+          <input type="search" id="msg-share-search" placeholder="이름·아이디·팀 검색" autocomplete="off" style="width:100%;box-sizing:border-box;margin-bottom:0.55rem" />
+          <div id="msg-share-list" class="msg-share-list">${sections}</div>
+        </div>
+        <div style="display:flex;gap:0.5rem;padding:0.75rem 1rem 1rem;flex-wrap:wrap;border-top:1px solid var(--border)">
+          <button type="button" class="btn btn-primary" id="msg-share-send" style="flex:1">공유하기</button>
+          <button type="button" class="btn btn-secondary" id="msg-share-cancel" style="flex:1">취소</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    const close = () => {
+      overlay.remove();
+      view.modal = null;
+    };
+    view.modal = 'msg-share';
+    const filterList = () => {
+      const q = (overlay.querySelector('#msg-share-search')?.value || '').trim().toLowerCase();
+      overlay.querySelectorAll('.msg-share-row').forEach((row) => {
+        const t = (row.textContent || '').toLowerCase();
+        row.classList.toggle('hidden', !!(q && !t.includes(q)));
+      });
+      overlay.querySelectorAll('.msg-share-section').forEach((sec) => {
+        const any = [...sec.querySelectorAll('.msg-share-row')].some((r) => !r.classList.contains('hidden'));
+        sec.classList.toggle('hidden', !any);
+      });
+    };
+    overlay.querySelector('#msg-share-search')?.addEventListener('input', filterList);
+    overlay.querySelector('#msg-share-cancel')?.addEventListener('click', close);
+    overlay.querySelector('#msg-share-send')?.addEventListener('click', () => {
+      const picked = [...overlay.querySelectorAll('input[data-share-uid]:checked')].map((el) =>
+        el.getAttribute('data-share-uid')
+      );
+      if (!picked.length) {
+        showToast('공유할 상대를 선택해 주세요.');
+        return;
+      }
+      const n = forwardChatMessageToUserIds(roomId, msgId, picked);
+      close();
+      if (n) {
+        showToast(`${n}명에게 공유했습니다.`);
+        render();
+      } else showToast('공유에 실패했습니다.');
+    });
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) close();
+    });
+  }
+
   function softDeleteChatMessage(roomId, msgId) {
     const msgs = state.messages[roomId];
     if (!Array.isArray(msgs)) return false;
@@ -6743,24 +7001,7 @@
     msg.fileMime = null;
     msg.isRoomNotice = false;
     msg.isAnnouncement = false;
-    const room = state.rooms.find((r) => r.id === roomId);
-    if (room) {
-      room.updatedAt = Date.now();
-      const last = [...msgs].reverse().find((m) => m && !m.deleted);
-      room.lastPreview = last
-        ? last.text
-          ? String(last.text).slice(0, 80)
-          : last.image
-            ? '(사진)'
-            : last.video
-              ? '(동영상)'
-              : last.audio
-                ? '(음성)'
-                : last.file
-                  ? '(파일)'
-                  : '(메시지)'
-        : '(삭제된 대화)';
-    }
+    updateRoomLastPreviewFromMessages(roomId);
     saveState();
     return true;
   }
@@ -6807,21 +7048,29 @@
     return true;
   }
 
-  function openMessageActionSheet(roomId, msgId) {
+  function openMessageActionSheet(roomId, msgId, opts) {
     const msgs = state.messages[roomId] || [];
     const msg = msgs.find((m) => m && String(m.id) === String(msgId));
-    if (!msg || msg.deleted) return;
+    if (!msg || msg.deleted || msg.isAbsenceAutoReply) return;
     const room = state.rooms.find((r) => r.id === roomId);
     const canNotice = !!(room && room.type === 'group' && canPostRoomModeration() && !msg.isAbsenceAutoReply);
     const canDel = canDeleteChatMessage(msg);
-    if (!canNotice && !canDel) return;
+    const canEdit = canEditChatMessage(msg);
+    const canShare = canShareChatMessage(msg);
+    if (!canNotice && !canDel && !canEdit && !canShare) return;
+    if (opts && opts.shareOnly && canShare) {
+      openMessageSharePicker(roomId, msgId);
+      return;
+    }
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay centered';
     overlay.innerHTML = `
       <div class="modal centered-box msg-action-sheet" style="max-width:320px">
         <div class="modal-head">메시지</div>
         <div class="modal-body" style="display:flex;flex-direction:column;gap:0.5rem">
-          ${canNotice ? '<button type="button" class="btn btn-primary" id="msg-act-notice">방 공지로 올리기</button>' : ''}
+          ${canEdit ? '<button type="button" class="btn btn-primary" id="msg-act-edit">수정</button>' : ''}
+          ${canShare ? '<button type="button" class="btn btn-secondary" id="msg-act-share">공유</button>' : ''}
+          ${canNotice ? '<button type="button" class="btn btn-secondary" id="msg-act-notice">방 공지로 올리기</button>' : ''}
           ${canDel ? '<button type="button" class="btn btn-secondary" id="msg-act-delete" style="color:var(--danger);border-color:rgba(255,82,82,0.35)">삭제</button>' : ''}
           <button type="button" class="btn btn-secondary" id="msg-act-cancel">닫기</button>
         </div>
@@ -6834,6 +7083,14 @@
     };
     view.modal = 'msg-actions';
     overlay.querySelector('#msg-act-cancel')?.addEventListener('click', close);
+    overlay.querySelector('#msg-act-edit')?.addEventListener('click', () => {
+      close();
+      openMessageEditModal(roomId, msgId);
+    });
+    overlay.querySelector('#msg-act-share')?.addEventListener('click', () => {
+      close();
+      openMessageSharePicker(roomId, msgId);
+    });
     overlay.querySelector('#msg-act-notice')?.addEventListener('click', () => {
       if (!confirm('이 메시지를 방 공지로 올릴까요?')) return;
       if (setRoomNoticeFromMessage(roomId, msgId)) {
@@ -6898,17 +7155,22 @@
         const zoomHtml = m.isZoomInvite ? zoomInviteCardHtml(m) : '';
         const mediaHtml = imgHtml + videoHtml + audioHtml + fileHtml + zoomHtml;
         const annClass = m.isAnnouncement || m.isRoomNotice ? ' announce' : '';
-        const canAct = canDeleteChatMessage(m) || (room && room.type === 'group' && canPostRoomModeration());
+        const canAct =
+          canEditChatMessage(m) ||
+          canShareChatMessage(m) ||
+          canDeleteChatMessage(m) ||
+          (room && room.type === 'group' && canPostRoomModeration());
         const actBtn = canAct
           ? `<button type="button" class="msg-action-btn" data-msg-action="${escapeHtml(String(m.id || ''))}" title="메시지 메뉴" aria-label="메시지 메뉴">···</button>`
           : '';
         const textHtml = m.isZoomInvite ? '' : formatChatTextHtml(m.text);
+        const editedMark = m.edited ? '<span class="msg-edited">수정됨</span>' : '';
         return `
           <div class="bubble-row ${isMe ? 'me' : 'them'}" data-msg-id="${escapeHtml(String(m.id || ''))}">
             ${!isMe ? `<div class="bubble-sender">${escapeHtml(name)}${senderTeam}</div>` : ''}
-            <div class="bubble${annClass}${m.isZoomInvite ? ' bubble--zoom' : ''}" title="${room && room.type === 'group' && canPostRoomModeration() ? '더블클릭하면 방 공지' : ''}">${textHtml}${mediaHtml}</div>
+            <div class="bubble${annClass}${m.isZoomInvite ? ' bubble--zoom' : ''}" data-msg-bubble="1" title="${room && room.type === 'group' && canPostRoomModeration() ? '길게 누르면 공유 · 더블클릭하면 방 공지' : '길게 누르면 공유 · 탭하면 메뉴'}">${textHtml}${mediaHtml}</div>
             <div class="msg-meta-row">
-              <div class="msg-time">${formatTime(m.ts)}</div>
+              <div class="msg-time">${formatTime(m.ts)}${editedMark ? ' · ' + editedMark : ''}</div>
               ${actBtn}
             </div>
             ${isMe ? groupReadReceiptHtml(room, m) : ''}
@@ -7213,15 +7475,87 @@
         return;
       }
       const img = ev.target.closest('img.chat-img');
-      if (!img) return;
-      const src = img.getAttribute('src') || '';
-      if (!src.startsWith('data:image/')) return;
+      if (img) {
+        const src = img.getAttribute('src') || '';
+        if (!src.startsWith('data:image/')) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        const room = state.rooms.find((r) => r.id === view.roomId);
+        const roomBit = room ? roomDisplayTitlePlain(room) : '채팅';
+        openChatImageViewer(src, `채팅-${roomBit}-${Date.now()}`);
+        return;
+      }
+      if (list._msgLongPressOpened) {
+        list._msgLongPressOpened = false;
+        return;
+      }
+      if (ev.target.closest('a, button, input, textarea, label, video, audio, .chat-file-card, .zoom-invite-card')) return;
+      const bubble = ev.target.closest('.bubble[data-msg-bubble]');
+      if (!bubble || bubble.classList.contains('bubble--deleted') || bubble.classList.contains('bubble--auto-absence')) return;
+      const row = bubble.closest('.bubble-row');
+      const mid = row && row.getAttribute('data-msg-id');
+      if (!mid) return;
       ev.preventDefault();
-      ev.stopPropagation();
-      const room = state.rooms.find((r) => r.id === view.roomId);
-      const roomBit = room ? roomDisplayTitlePlain(room) : '채팅';
-      openChatImageViewer(src, `채팅-${roomBit}-${Date.now()}`);
+      openMessageActionSheet(view.roomId, mid);
     });
+
+    /* 길게 누르면 공유 상대 선택 */
+    if (list) {
+      let lpTimer = null;
+      let lpRow = null;
+      const clearLp = () => {
+        if (lpTimer) {
+          clearTimeout(lpTimer);
+          lpTimer = null;
+        }
+        lpRow = null;
+      };
+      const startLp = (ev) => {
+        const t = ev.target;
+        if (!t || !t.closest) return;
+        if (t.closest('a, button, input, textarea, video, audio, .msg-action-btn')) return;
+        const bubble = t.closest('.bubble[data-msg-bubble]');
+        if (!bubble || bubble.classList.contains('bubble--deleted') || bubble.classList.contains('bubble--auto-absence')) return;
+        const row = bubble.closest('.bubble-row');
+        const mid = row && row.getAttribute('data-msg-id');
+        if (!mid) return;
+        clearLp();
+        lpRow = row;
+        lpTimer = setTimeout(() => {
+          lpTimer = null;
+          list._msgLongPressOpened = true;
+          if (navigator.vibrate) {
+            try {
+              navigator.vibrate(18);
+            } catch (_) {}
+          }
+          openMessageActionSheet(view.roomId, mid, { shareOnly: true });
+        }, 480);
+      };
+      const moveLp = (ev) => {
+        if (!lpTimer || !lpRow) return;
+        const pt = ev.touches && ev.touches[0];
+        if (!pt) return;
+        const rect = lpRow.getBoundingClientRect();
+        if (pt.clientX < rect.left - 18 || pt.clientX > rect.right + 18 || pt.clientY < rect.top - 18 || pt.clientY > rect.bottom + 18) {
+          clearLp();
+        }
+      };
+      list.addEventListener('touchstart', startLp, { passive: true });
+      list.addEventListener('touchmove', moveLp, { passive: true });
+      list.addEventListener('touchend', clearLp, { passive: true });
+      list.addEventListener('touchcancel', clearLp, { passive: true });
+      list.addEventListener('contextmenu', (ev) => {
+        const bubble = ev.target.closest && ev.target.closest('.bubble[data-msg-bubble]');
+        if (!bubble) return;
+        if (ev.target.closest('a, input, textarea, video, audio')) return;
+        const row = bubble.closest('.bubble-row');
+        const mid = row && row.getAttribute('data-msg-id');
+        if (!mid) return;
+        ev.preventDefault();
+        openMessageActionSheet(view.roomId, mid, { shareOnly: true });
+      });
+    }
 
     list?.addEventListener('dblclick', (ev) => {
       const bubble = ev.target.closest('.bubble');
