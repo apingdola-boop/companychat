@@ -482,7 +482,10 @@ function mergeRoomsById(serverRooms, clientRooms) {
     }
     const tu = Number(r.updatedAt) || 0;
     const tc = Number(cur.updatedAt) || 0;
-    byId.set(id, tu >= tc ? Object.assign({}, cur, r) : Object.assign({}, r, cur));
+    const next = tu >= tc ? Object.assign({}, cur, r) : Object.assign({}, r, cur);
+    const profiles = Object.assign({}, cur.memberProfiles || {}, r.memberProfiles || {});
+    if (Object.keys(profiles).length) next.memberProfiles = profiles;
+    byId.set(id, next);
   }
   return Array.from(byId.values()).sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
 }
@@ -515,7 +518,7 @@ function cloneJsonObject(o) {
 }
 
 /** 계정은 배포·빈 동기화로 줄어들지 않게 id/loginId 기준 합집합 */
-function mergeAccountsLists(baseList, incomingList) {
+function mergeAccountsLists(baseList, incomingList, rewrites) {
   const byId = new Map();
   const byLogin = new Map();
   const upsert = (raw) => {
@@ -531,13 +534,67 @@ function mergeAccountsLists(baseList, incomingList) {
       byId.delete(String(prev.id));
       byLogin.delete(String(prev.loginId).trim().toLowerCase());
     }
-    const merged = prev ? Object.assign({}, prev, raw) : raw;
+    const merged = prev ? Object.assign({}, prev, raw, { id: prev.id }) : raw;
+    if (prev && String(raw.id) !== String(prev.id) && Array.isArray(rewrites)) {
+      rewrites.push([String(raw.id), String(prev.id)]);
+    }
     byId.set(String(merged.id), merged);
     byLogin.set(String(merged.loginId).trim().toLowerCase(), merged);
   };
   for (const a of Array.isArray(baseList) ? baseList : []) upsert(a);
   for (const a of Array.isArray(incomingList) ? incomingList : []) upsert(a);
   return Array.from(byId.values()).sort((a, b) => String(a.loginId).localeCompare(String(b.loginId)));
+}
+
+function rewriteAccountId(id, pairs) {
+  const map = new Map((pairs || []).map((p) => [String(p[0]), String(p[1])]));
+  let cur = String(id || '');
+  const seen = new Set();
+  while (map.has(cur) && !seen.has(cur)) {
+    seen.add(cur);
+    cur = map.get(cur);
+  }
+  return cur;
+}
+
+function rewriteUserKeyedMap(obj, pairs) {
+  if (!obj || typeof obj !== 'object') return obj || {};
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) out[rewriteAccountId(k, pairs)] = v;
+  return out;
+}
+
+function applyAccountIdRewrites(target, pairs) {
+  if (!target || !pairs || !pairs.length) return;
+  const rw = (id) => rewriteAccountId(id, pairs);
+  if (Array.isArray(target.rooms)) {
+    for (const room of target.rooms) {
+      if (!room || !Array.isArray(room.memberIds)) continue;
+      room.memberIds = Array.from(new Set(room.memberIds.map(rw)));
+      if (room.memberProfiles && typeof room.memberProfiles === 'object') {
+        const next = {};
+        for (const [k, v] of Object.entries(room.memberProfiles)) next[rw(k)] = v;
+        room.memberProfiles = next;
+      }
+    }
+  }
+  if (target.messages && typeof target.messages === 'object') {
+    for (const arr of Object.values(target.messages)) {
+      if (!Array.isArray(arr)) continue;
+      for (const m of arr) {
+        if (!m || typeof m !== 'object') continue;
+        if (m.senderId) m.senderId = rw(m.senderId);
+        if (m.deletedBy) m.deletedBy = rw(m.deletedBy);
+        if (m.forwardedFrom && m.forwardedFrom.senderId) m.forwardedFrom.senderId = rw(m.forwardedFrom.senderId);
+      }
+    }
+  }
+  target.lastReadByUser = rewriteUserKeyedMap(target.lastReadByUser, pairs);
+  target.pinnedChatsByUser = rewriteUserKeyedMap(target.pinnedChatsByUser, pairs);
+  target.staffPresenceByUser = rewriteUserKeyedMap(target.staffPresenceByUser, pairs);
+  target.chatNotifyMutedByUser = rewriteUserKeyedMap(target.chatNotifyMutedByUser, pairs);
+  target.chatNotifyMutedRoomsByUser = rewriteUserKeyedMap(target.chatNotifyMutedRoomsByUser, pairs);
+  target.pushSubscriptionsByUser = rewriteUserKeyedMap(target.pushSubscriptionsByUser, pairs);
 }
 
 function mergeSharedUpdate(payload) {
@@ -582,9 +639,16 @@ function mergeSharedUpdate(payload) {
 
   shared = {
     ...shared,
-    accounts: Array.isArray(payload.accounts) && payload.accounts.length
-      ? mergeAccountsLists(shared.accounts, payload.accounts)
-      : shared.accounts,
+    accounts: (() => {
+      if (!(Array.isArray(payload.accounts) && payload.accounts.length)) return shared.accounts;
+      const rewrites = [];
+      const accounts = mergeAccountsLists(shared.accounts, payload.accounts, rewrites);
+      if (rewrites.length) {
+        applyAccountIdRewrites(payload, rewrites);
+        applyAccountIdRewrites(shared, rewrites);
+      }
+      return accounts;
+    })(),
     projects: Array.isArray(payload.projects)
       ? payload.projects.length || !(shared.projects && shared.projects.length)
         ? payload.projects

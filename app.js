@@ -1375,7 +1375,7 @@
     return 'u' + Math.random().toString(36).slice(2, 11) + Date.now().toString(36);
   }
 
-  function mergeAccountsListsClient(baseList, incomingList) {
+  function mergeAccountsListsClient(baseList, incomingList, rewrites) {
     const byId = new Map();
     const byLogin = new Map();
     const upsert = (raw) => {
@@ -1389,7 +1389,10 @@
         byId.delete(String(prev.id));
         byLogin.delete(String(prev.loginId).trim().toLowerCase());
       }
-      const merged = prev ? { ...prev, ...raw } : raw;
+      const merged = prev ? { ...prev, ...raw, id: prev.id } : raw;
+      if (prev && String(raw.id) !== String(prev.id) && Array.isArray(rewrites)) {
+        rewrites.push([String(raw.id), String(prev.id)]);
+      }
       byId.set(String(merged.id), merged);
       byLogin.set(String(merged.loginId).trim().toLowerCase(), merged);
     };
@@ -1449,7 +1452,10 @@
       }
       const tu = Number(r.updatedAt) || 0;
       const tc = Number(cur.updatedAt) || 0;
-      byId.set(id, tu >= tc ? { ...cur, ...r } : { ...r, ...cur });
+      const next = tu >= tc ? { ...cur, ...r } : { ...r, ...cur };
+      const profiles = { ...(cur.memberProfiles || {}), ...(r.memberProfiles || {}) };
+      if (Object.keys(profiles).length) next.memberProfiles = profiles;
+      byId.set(id, next);
     }
     return Array.from(byId.values()).sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
   }
@@ -1912,8 +1918,13 @@
         : 0;
     state.trafficExpenseResetAt = Math.max(curResetAt, incomingResetAt);
     const prevMsgCount = countMessagesInMap(state.messages);
+    const accountRewrites = [];
     if (Array.isArray(payload.accounts) && payload.accounts.length) {
-      state.accounts = mergeAccountsListsClient(state.accounts, payload.accounts);
+      state.accounts = mergeAccountsListsClient(state.accounts, payload.accounts, accountRewrites);
+    }
+    if (accountRewrites.length) {
+      applyAccountIdRewrites(state, accountRewrites);
+      applyAccountIdRewrites(payload, accountRewrites);
     }
     if (Array.isArray(payload.projects)) {
       state.projects = payload.projects.length || !Array.isArray(state.projects) ? payload.projects : state.projects;
@@ -1999,6 +2010,7 @@
       state.trafficExpenseResetAt
     );
     syncSessionMeWithAccounts();
+    relinkRoomMembersToAccounts();
   }
 
   function initRealtimeConnection() {
@@ -2119,6 +2131,7 @@
 
   function saveState() {
     try {
+      snapshotKnownRoomMembers();
       const persist = {
         me: state.me,
         accounts: state.accounts,
@@ -2162,10 +2175,7 @@
     return d.toLocaleString('ko-KR', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   }
 
-  function userById(id) {
-    if (!id) return null;
-    if (state.me && id === state.me.id) return state.me;
-    const a = state.accounts.find((u) => u.id === id);
+  function accountToPublic(a) {
     if (!a) return null;
     return {
       id: a.id,
@@ -2174,6 +2184,150 @@
       role: a.role,
       team: a.team || null,
     };
+  }
+
+  function userById(id) {
+    if (!id) return null;
+    if (state.me && id === state.me.id) return state.me;
+    const a = state.accounts.find((u) => u.id === id);
+    return accountToPublic(a);
+  }
+
+  function rewriteAccountId(id, pairs) {
+    const map = new Map((pairs || []).map((p) => [String(p[0]), String(p[1])]));
+    let cur = String(id || '');
+    const seen = new Set();
+    while (map.has(cur) && !seen.has(cur)) {
+      seen.add(cur);
+      cur = map.get(cur);
+    }
+    return cur;
+  }
+
+  function rewriteUserKeyedMap(obj, pairs) {
+    if (!obj || typeof obj !== 'object') return obj || {};
+    const out = {};
+    for (const [k, v] of Object.entries(obj)) out[rewriteAccountId(k, pairs)] = v;
+    return out;
+  }
+
+  function applyAccountIdRewrites(target, pairs) {
+    if (!target || !pairs || !pairs.length) return;
+    const rw = (id) => rewriteAccountId(id, pairs);
+    if (Array.isArray(target.rooms)) {
+      for (const room of target.rooms) {
+        if (!room || !Array.isArray(room.memberIds)) continue;
+        room.memberIds = Array.from(new Set(room.memberIds.map(rw)));
+        if (room.memberProfiles && typeof room.memberProfiles === 'object') {
+          const next = {};
+          for (const [k, v] of Object.entries(room.memberProfiles)) next[rw(k)] = v;
+          room.memberProfiles = next;
+        }
+      }
+    }
+    if (target.messages && typeof target.messages === 'object') {
+      for (const arr of Object.values(target.messages)) {
+        if (!Array.isArray(arr)) continue;
+        for (const m of arr) {
+          if (!m || typeof m !== 'object') continue;
+          if (m.senderId) m.senderId = rw(m.senderId);
+          if (m.deletedBy) m.deletedBy = rw(m.deletedBy);
+          if (m.forwardedFrom && m.forwardedFrom.senderId) m.forwardedFrom.senderId = rw(m.forwardedFrom.senderId);
+        }
+      }
+    }
+    if (target.me && target.me.id) target.me.id = rw(target.me.id);
+    target.lastReadByUser = rewriteUserKeyedMap(target.lastReadByUser, pairs);
+    target.pinnedChatsByUser = rewriteUserKeyedMap(target.pinnedChatsByUser, pairs);
+    target.staffPresenceByUser = rewriteUserKeyedMap(target.staffPresenceByUser, pairs);
+    target.chatNotifyMutedByUser = rewriteUserKeyedMap(target.chatNotifyMutedByUser, pairs);
+    target.chatNotifyMutedRoomsByUser = rewriteUserKeyedMap(target.chatNotifyMutedRoomsByUser, pairs);
+  }
+
+  function snapshotKnownRoomMembers() {
+    for (const room of state.rooms || []) {
+      if (!room || !Array.isArray(room.memberIds)) continue;
+      if (!room.memberProfiles || typeof room.memberProfiles !== 'object') room.memberProfiles = {};
+      for (const id of room.memberIds) {
+        const u = userById(id);
+        if (!u) continue;
+        room.memberProfiles[id] = {
+          name: u.name || '',
+          loginId: u.loginId || '',
+          role: u.role || '',
+          team: u.team || null,
+        };
+      }
+    }
+    const maps = state.messages && typeof state.messages === 'object' ? state.messages : {};
+    for (const arr of Object.values(maps)) {
+      if (!Array.isArray(arr)) continue;
+      for (const m of arr) {
+        if (!m || m.senderName) continue;
+        const u = userById(m.senderId);
+        if (!u) continue;
+        m.senderName = u.name || '';
+        m.senderLoginId = u.loginId || '';
+        m.senderRole = u.role || '';
+      }
+    }
+  }
+
+  function relinkRoomMembersToAccounts() {
+    for (const room of state.rooms || []) {
+      if (!room || !Array.isArray(room.memberIds)) continue;
+      const profiles = room.memberProfiles && typeof room.memberProfiles === 'object' ? room.memberProfiles : {};
+      const next = [];
+      const seen = new Set();
+      for (const id of room.memberIds) {
+        let acc = state.accounts.find((a) => a.id === id);
+        const profile = profiles[id];
+        if (!acc && profile && profile.loginId) acc = findAccountByLoginToken(profile.loginId);
+        const nid = acc ? acc.id : id;
+        if (profile && nid !== id && !profiles[nid]) profiles[nid] = profile;
+        if (seen.has(nid)) continue;
+        seen.add(nid);
+        next.push(nid);
+      }
+      room.memberIds = next;
+      room.memberProfiles = profiles;
+    }
+    snapshotKnownRoomMembers();
+  }
+
+  function resolveRoomMember(room, id) {
+    const direct = userById(id);
+    if (direct) return direct;
+    const profile = room && room.memberProfiles && room.memberProfiles[id];
+    if (profile) {
+      const byLogin = profile.loginId ? findAccountByLoginToken(profile.loginId) : null;
+      if (byLogin) return accountToPublic(byLogin);
+      if (profile.name) {
+        return {
+          id,
+          loginId: profile.loginId || '',
+          name: profile.name,
+          role: profile.role || '',
+          team: profile.team || null,
+        };
+      }
+    }
+    const msgs = room && state.messages[room.id];
+    if (Array.isArray(msgs)) {
+      const m = msgs.find((x) => x && x.senderId === id && x.senderName);
+      if (m) {
+        const byLogin = m.senderLoginId ? findAccountByLoginToken(m.senderLoginId) : null;
+        if (byLogin) return accountToPublic(byLogin);
+        return {
+          id,
+          loginId: m.senderLoginId || '',
+          name: m.senderName,
+          role: m.senderRole || '',
+          team: null,
+        };
+      }
+    }
+    return null;
   }
 
   function normalizeStaffPresenceKey(v) {
@@ -2255,7 +2409,7 @@
   function roomTitle(room) {
     if (room.type === 'group') return room.name || '단체방';
     const other = room.memberIds.find((id) => id !== state.me.id);
-    const u = userById(other);
+    const u = resolveRoomMember(room, other);
     return u ? u.name : '알 수 없음';
   }
 
@@ -2266,7 +2420,7 @@
       return (room.name || '단체방') + (room.isAnnounceFeed ? ' 📢' : '');
     }
     const other = room.memberIds.find((id) => id !== state.me.id);
-    const u = userById(other);
+    const u = resolveRoomMember(room, other);
     if (!u) return '알 수 없음';
     const parts = [u.name];
     if (u.role === 'interviewer') {
@@ -2285,7 +2439,7 @@
       return escapeHtml(room.name || '단체방') + (room.isAnnounceFeed ? ' 📢' : '');
     }
     const other = room.memberIds.find((id) => id !== state.me.id);
-    const u = userById(other);
+    const u = resolveRoomMember(room, other);
     if (!u) return escapeHtml('알 수 없음');
     const parts = [escapeHtml(u.name)];
     if (u.role === 'interviewer') {
@@ -7345,7 +7499,7 @@
         `;
         }
         const isMe = m.senderId === state.me.id;
-        const sender = userById(m.senderId);
+        const sender = resolveRoomMember(room, m.senderId);
         const name = sender ? sender.name : '알 수 없음';
         const senderTeam =
           sender && sender.role === 'interviewer' && teamLabel(sender.team)
