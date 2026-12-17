@@ -2386,14 +2386,22 @@ h1 {
   box-sizing: border-box;
 }
 
-.account-toolbar label.btn-file {
+.account-toolbar label.btn-file,
+label.grp-excel-btn.btn-file {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 
-.account-toolbar label.btn-file input {
+label.grp-excel-btn.btn-file {
+  width: 100%;
+  margin-top: 0.45rem;
+  box-sizing: border-box;
+}
+
+.account-toolbar label.btn-file input,
+label.grp-excel-btn.btn-file input {
   position: absolute;
   inset: 0;
   opacity: 0;

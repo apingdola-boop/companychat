@@ -5663,6 +5663,195 @@
     return projectsSeedFetchPromise;
   }
 
+  function findAccountByLoginToken(raw) {
+    const folded = String(raw ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/\s/g, '');
+    if (!folded) return null;
+    const asNum = /^\d+$/.test(folded) ? String(Number(folded)) : '';
+    return (
+      state.accounts.find((a) => {
+        const lid = String(a.loginId || '')
+          .trim()
+          .toLowerCase()
+          .replace(/\s/g, '');
+        if (!lid) return false;
+        if (lid === folded) return true;
+        if (asNum && /^\d+$/.test(lid) && String(Number(lid)) === asNum) return true;
+        return false;
+      }) || null
+    );
+  }
+
+  function parseInterviewerAssignmentSheet(matrix) {
+    if (!Array.isArray(matrix) || !matrix.length) return { rows: [], supervisorNames: [] };
+    const norm = (c) => String(c ?? '').replace(/\s/g, '').toLowerCase();
+    const header = (matrix[0] || []).map(norm);
+    let idIdx = header.findIndex(
+      (h) =>
+        h === '면접원아이디' ||
+        h === '아이디' ||
+        h === 'id' ||
+        h === 'loginid' ||
+        (h.includes('면접원') && (h.includes('아이디') || h.endsWith('id')))
+    );
+    let nameIdx = header.findIndex((h) => h === '면접원이름' || h === '이름' || h === 'name');
+    let svIdx = header.findIndex(
+      (h) => h.includes('수퍼바이저') || h.includes('슈퍼바이저') || h.includes('supervisor')
+    );
+    const hasHeader = idIdx !== -1;
+    if (!hasHeader) {
+      idIdx = 0;
+      nameIdx = nameIdx === -1 ? 1 : nameIdx;
+      svIdx = -1;
+    }
+    const rows = [];
+    const sv = [];
+    const seenSv = new Set();
+    for (let i = hasHeader ? 1 : 0; i < matrix.length; i++) {
+      const row = matrix[i] || [];
+      const loginId = String(row[idIdx] ?? '').trim();
+      if (!loginId || loginId === '-') continue;
+      if (norm(loginId) === '면접원아이디' || norm(loginId) === '아이디') continue;
+      const name = nameIdx >= 0 ? String(row[nameIdx] ?? '').trim() : '';
+      rows.push({ loginId, name, sheetRow: i + 1 });
+      if (svIdx >= 0) {
+        const s = String(row[svIdx] ?? '').trim();
+        if (s && s !== '-' && !seenSv.has(s)) {
+          seenSv.add(s);
+          sv.push(s);
+        }
+      }
+    }
+    return { rows, supervisorNames: sv };
+  }
+
+  async function createGroupRoomFromAssignmentExcel(file, { roomName, projectNumber } = {}) {
+    if (typeof XLSX === 'undefined') {
+      alert('엑셀 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인 후 새로고침 해 주세요.');
+      return null;
+    }
+    if (!state.me) return null;
+    let wb;
+    try {
+      const buf = await file.arrayBuffer();
+      wb = XLSX.read(buf, { type: 'array' });
+    } catch (_) {
+      alert('파일을 읽을 수 없습니다.');
+      return null;
+    }
+    const sn = wb.SheetNames[0];
+    if (!sn) {
+      alert('시트가 비어 있습니다.');
+      return null;
+    }
+    const matrix = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '', raw: false });
+    const parsed = parseInterviewerAssignmentSheet(matrix);
+    if (!parsed.rows.length) {
+      alert('면접원 아이디를 찾지 못했습니다. 1행에 「면접원아이디」 열이 있는지 확인해 주세요.');
+      return null;
+    }
+    const fileStem = String(file.name || '')
+      .replace(/\.xlsx?$/i, '')
+      .trim();
+    const name = normalizeProjectName(roomName) || fileStem || '단체방';
+    const pn = normalizeProjectNumber(projectNumber);
+    const memberSet = new Set([state.me.id]);
+    const missing = [];
+    let interviewerCount = 0;
+    for (const row of parsed.rows) {
+      const acc = findAccountByLoginToken(row.loginId);
+      if (!acc) {
+        missing.push(row.name ? `${row.loginId}(${row.name})` : row.loginId);
+        continue;
+      }
+      if (memberSet.has(acc.id)) continue;
+      memberSet.add(acc.id);
+      interviewerCount += 1;
+    }
+    const missingSv = [];
+    let supervisorCount = 0;
+    for (const svName of parsed.supervisorNames) {
+      const hits = state.accounts.filter(
+        (a) =>
+          a &&
+          (a.role === 'supervisor' || a.role === 'researcher') &&
+          String(a.name || '').trim() === svName
+      );
+      if (!hits.length) {
+        missingSv.push(svName);
+        continue;
+      }
+      for (const acc of hits) {
+        if (memberSet.has(acc.id)) continue;
+        memberSet.add(acc.id);
+        supervisorCount += 1;
+      }
+    }
+    if (memberSet.size < 2) {
+      alert(
+        '등록된 계정과 맞는 면접원이 없습니다.\n찾지 못한 아이디: ' +
+          (missing.slice(0, 30).join(', ') || '(없음)')
+      );
+      return null;
+    }
+    const memberIds = Array.from(memberSet);
+    let room = state.rooms.find((r) => {
+      if (!r || r.type !== 'group' || r.isAnnounceFeed) return false;
+      if (pn && normalizeProjectNumber(r.projectNumber) === pn) return true;
+      if (!pn && String(r.name || '').trim() === name) return true;
+      return false;
+    });
+    let created = false;
+    let added = 0;
+    if (room) {
+      const prev = new Set(room.memberIds || []);
+      for (const id of memberIds) {
+        if (!prev.has(id)) {
+          prev.add(id);
+          added += 1;
+        }
+      }
+      room.memberIds = Array.from(prev);
+      if (pn && !normalizeProjectNumber(room.projectNumber)) room.projectNumber = pn;
+      if (!String(room.name || '').trim()) room.name = name;
+      room.updatedAt = Date.now();
+      if (!state.messages[room.id]) state.messages[room.id] = [];
+    } else {
+      room = {
+        id: uid(),
+        type: 'group',
+        name,
+        projectNumber: pn,
+        memberIds,
+        updatedAt: Date.now(),
+        lastPreview: '방이 개설되었습니다',
+        interviewerChatAllowed: true,
+        roomNoticeTitle: '',
+        roomNoticeBody: '',
+      };
+      state.rooms.unshift(room);
+      state.messages[room.id] = [];
+      created = true;
+    }
+    saveState();
+    const lines = [];
+    if (created) {
+      lines.push(`단체방 「${name}」을 만들었습니다. (면접원 ${interviewerCount}명${supervisorCount ? `, 담당 ${supervisorCount}명` : ''})`);
+    } else {
+      lines.push(
+        added
+          ? `이미 있는 단체방 「${room.name || name}」에 ${added}명을 추가했습니다.`
+          : `이미 있는 단체방 「${room.name || name}」에 같은 멤버가 있습니다.`
+      );
+    }
+    if (missing.length) lines.push('계정을 찾지 못한 아이디: ' + missing.join(', '));
+    if (missingSv.length) lines.push('계정을 찾지 못한 슈퍼바이저: ' + missingSv.join(', '));
+    alert(lines.join('\n'));
+    return room;
+  }
+
   function openNewChatModal() {
     const others = state.accounts.filter((u) => u.id !== state.me.id);
     const overlay = document.createElement('div');
@@ -5714,6 +5903,11 @@
             <div class="field">
               <label for="grp-name">단체방 이름 (자동 적용됨 · 필요시 수정)</label>
               <input type="text" id="grp-name" placeholder="예: 4월 현장조사 TF" />
+            </div>
+            <div class="field">
+              <label>엑셀로 단체방 만들기</label>
+              <label class="btn btn-secondary btn-file grp-excel-btn">엑셀 업로드<input type="file" id="grp-excel-import" accept=".xlsx,.xls,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" /></label>
+              <p class="caption" style="margin-top:0.4rem">1행에 <strong>면접원아이디</strong>가 있는 파일을 올리면 등록된 계정과 맞춰 단체방을 만듭니다. 방 이름이 비어 있으면 파일명을 씁니다. <strong>등록된수퍼바이저</strong> 이름이 계정과 같으면 함께 넣습니다.</p>
             </div>
             <div class="field">
               <fieldset style="border:none;margin:0;padding:0;min-width:0">
@@ -5906,6 +6100,21 @@
       state.rooms.unshift(room);
       state.messages[room.id] = [];
       saveState();
+      close();
+      view.roomId = room.id;
+      view.screen = 'chat';
+      render();
+    });
+
+    overlay.querySelector('#grp-excel-import')?.addEventListener('change', async (ev) => {
+      const input = ev.target;
+      const file = input.files && input.files[0];
+      input.value = '';
+      if (!file) return;
+      const roomName = (overlay.querySelector('#grp-name')?.value || '').trim();
+      const projectNumber = projNumIn && projNumIn.value ? String(projNumIn.value) : '';
+      const room = await createGroupRoomFromAssignmentExcel(file, { roomName, projectNumber });
+      if (!room) return;
       close();
       view.roomId = room.id;
       view.screen = 'chat';
